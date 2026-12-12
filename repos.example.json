@@ -1,0 +1,53 @@
+{
+  "workspaceName": "order-pipeline-workspace",
+  "baseUrl": "https://dev.azure.com/example-org/example-project/_git",
+  "targetDir": "repo",
+  "urlSuffix": "",
+  "repositories": [
+    {
+      "order": 1,
+      "name": "svc-01-ingest",
+      "role": "HTTP/Webhook ingestion gateway, schema validation, and idempotent order intake"
+    },
+    {
+      "order": 2,
+      "name": "svc-02-enrich",
+      "role": "Customer and catalog context enrichment before domain validation"
+    },
+    {
+      "order": 3,
+      "name": "svc-03-risk-check",
+      "role": "Automated fraud, compliance, and policy scoring"
+    },
+    {
+      "order": 4,
+      "name": "svc-04-pricing",
+      "role": "Dynamic pricing, tax, and discount calculation"
+    },
+    {
+      "order": 5,
+      "name": "svc-05-reserve",
+      "role": "Inventory and quota reservation with optimistic locking"
+    },
+    {
+      "order": 6,
+      "name": "svc-06-payment",
+      "role": "Payment authorization, capture, and idempotent ledger recording"
+    },
+    {
+      "order": 7,
+      "name": "svc-07-orchestrator",
+      "role": "Saga state tracker, timeout watchdog, and compensating action coordinator"
+    },
+    {
+      "order": 8,
+      "name": "svc-08-notify",
+      "role": "Multi-channel customer and internal webhook notifications"
+    },
+    {
+      "order": 9,
+      "name": "svc-09-dispatch",
+      "role": "Fulfillment handoff, carrier dispatch, and terminal state archival"
+    }
+  ]
+}

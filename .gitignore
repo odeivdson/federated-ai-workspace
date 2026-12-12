@@ -1,0 +1,23 @@
+# Cloned microservice repositories (independent Git repos)
+repo/*
+repos/*
+!repo/.gitkeep
+!repos/.gitkeep
+
+# Local overrides & generated IDE workspace
+repos.local.json
+*.code-workspace
+
+# Secrets & local environment
+.env
+.env.local
+*.pem
+*.key
+
+# OS & IDEs
+.DS_Store
+Thumbs.db
+.idea/
+.vscode/*
+!.vscode/extensions.json
+!.vscode/settings.json

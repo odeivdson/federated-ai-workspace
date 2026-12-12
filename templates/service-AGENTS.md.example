@@ -1,0 +1,26 @@
+# AGENTS.md — Service-Level Memory & Engineering Rules
+
+> Copy this file into the root of an individual microservice repository (e.g., `repo/svc-01-ingest/AGENTS.md`).
+
+## 1. Scope & Role
+
+This repository is an independent microservice participating in an asynchronous event-driven pipeline.
+Keep all domain logic, persistence, and messaging decoupled from sibling services—communicate strictly via documented event contracts and APIs.
+
+## 2. Selective Memory Synchronization (Zero-Noise Rule)
+
+Do **NOT** update architectural memory files on trivial refactors, formatting changes, or internal bug fixes that preserve external behavior.
+
+You MUST update `README.md` (technical run/config notes) and `docs/service-memory.md` **ONLY when a feature or fix changes any of the following**:
+- **Inputs:** Consumed topics/queues, HTTP endpoints, consumer groups, or ack/commit strategy.
+- **Outputs:** Produced topics/queues, partition keys, or synchronous downstream calls.
+- **Contracts & Payloads:** Event names, schema fields, headers (`correlationId`, `idempotencyKey`), or versioning.
+- **Business Rules:** Domain invariants, state transitions, or validation thresholds.
+- **Resilience & Persistence:** Retry counts, backoff/visibility timeouts, DLQ routing, idempotency keys, or database tables/indexes.
+
+## 3. Resilience & Security Checklist
+
+- Enforce **idempotency** on all state-mutating endpoints and async consumers.
+- Never swallow exceptions silently (`catch` without logging + nack/retry/DLQ).
+- Never hardcode credentials, tokens, or environment-specific URLs.
+- Propagate `correlationId` / trace context across HTTP and messaging boundaries.
