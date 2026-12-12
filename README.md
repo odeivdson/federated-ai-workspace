@@ -1,5 +1,6 @@
 # federated-ai-workspace
 
+[![CI](https://github.com/odeivdson/federated-ai-workspace/actions/workflows/ci.yml/badge.svg)](https://github.com/odeivdson/federated-ai-workspace/actions/workflows/ci.yml)
 ![License](https://img.shields.io/badge/License-MIT-blue)
 ![Pattern](https://img.shields.io/badge/Architecture-Federated%20Workspace-blueviolet)
 ![AI-Ready](https://img.shields.io/badge/AI%20Agents-AGENTS.md%20%2B%20Prompts-brightgreen)
