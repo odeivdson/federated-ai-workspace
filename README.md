@@ -113,6 +113,14 @@ Open `workspace.code-workspace` in your AI-enabled IDE and run:
 - After implementing a feature: run [`prompts/03-sync-feature-memory.md`](prompts/03-sync-feature-memory.md).
 - Before production releases or incidents: run [`prompts/04-audit-message-loss-and-duplication.md`](prompts/04-audit-message-loss-and-duplication.md) to catch silent message loss and non-idempotent handlers.
 
+### Optional: Compose with `federated-ai-skills`
+
+For reusable engineering skills (`spec-to-plan`, `contract-driven-implementation`, `test-edge-cases`, `legacy-impact-map`, `dlq-incident-triage`, `adr-writer`) and `pr-reviewer` / `context-curator` agents, attach [`federated-ai-skills`](https://github.com/odeivdson/federated-ai-skills):
+
+```bash
+git submodule add https://github.com/odeivdson/federated-ai-skills.git .ai/skills
+```
+
 ---
 
 ## License

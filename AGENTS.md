@@ -29,3 +29,7 @@ Before proposing or implementing any change that crosses a microservice boundary
   - Summarize into `docs/services/<svc>.md` following `docs/services/_service-template.md`.
   - Keep sheets concise and factual (inputs, outputs, idempotency, persistence, retry/DLQ, known bottlenecks)—never copy raw source code into `docs/`.
   - Update `docs/00-flow-overview.md` and `docs/01-contracts-and-topics.md` only when topology, contracts, or failure semantics change.
+
+## 5. Optional Reusable Skills (`federated-ai-skills`)
+
+- If `.ai/skills/` (from `federated-ai-skills`) and `.ai/workspace.context.yaml` are present, resolve `{{NAMESPACE_KEY}}` placeholders from `.ai/workspace.context.yaml` before executing a skill or agent.
