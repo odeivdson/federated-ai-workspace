@@ -41,6 +41,21 @@ if (-not (Get-Command git -ErrorAction SilentlyContinue)) {
     exit 1
 }
 
+function Invoke-Git {
+    param([string[]]$GitArgs)
+    $prevPref = $ErrorActionPreference
+    $ErrorActionPreference = "Continue"
+    try {
+        $output = & git @GitArgs 2>&1
+        return [PSCustomObject]@{
+            ExitCode = $LASTEXITCODE
+            Output   = ($output | Out-String).Trim()
+        }
+    } finally {
+        $ErrorActionPreference = $prevPref
+    }
+}
+
 $Config = Get-Content -Path $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
 
 $EffectiveBaseUrl = if (-not [string]::IsNullOrWhiteSpace($BaseUrl)) { $BaseUrl } else { [string]$Config.baseUrl }
@@ -101,17 +116,18 @@ foreach ($repo in $Repos) {
 
     if (-not (Test-Path $repoDir)) {
         Write-Host "[CLONE] $name <- $repoUrl" -ForegroundColor Yellow
-        if (-not [string]::IsNullOrWhiteSpace($Branch)) {
-            & git clone --branch $Branch $repoUrl $repoDir
+        $gitArgs = if (-not [string]::IsNullOrWhiteSpace($Branch)) {
+            @("clone", "--branch", $Branch, $repoUrl, $repoDir)
         } else {
-            & git clone $repoUrl $repoDir
+            @("clone", $repoUrl, $repoDir)
         }
-        if ($LASTEXITCODE -eq 0) {
+        $res = Invoke-Git -GitArgs $gitArgs
+        if ($res.ExitCode -eq 0) {
             $Cloned++
             Write-Host "  OK: Cloned $name" -ForegroundColor Green
         } else {
             $Errors++
-            Write-Host "  ERROR: Failed to clone $name (exit $LASTEXITCODE)" -ForegroundColor Red
+            Write-Host "  ERROR: Failed to clone $name (exit $($res.ExitCode)): $($res.Output)" -ForegroundColor Red
         }
         continue
     }
@@ -122,38 +138,38 @@ foreach ($repo in $Repos) {
         continue
     }
 
-    $dirty = & git -C $repoDir status --porcelain
-    if ($LASTEXITCODE -ne 0) {
+    $statusRes = Invoke-Git -GitArgs @("-C", $repoDir, "status", "--porcelain")
+    if ($statusRes.ExitCode -ne 0) {
         $Errors++
         Write-Host "[ERROR] Failed to inspect git status for $name" -ForegroundColor Red
         continue
     }
 
-    if (-not [string]::IsNullOrWhiteSpace(($dirty -join ""))) {
+    if (-not [string]::IsNullOrWhiteSpace($statusRes.Output)) {
         $Skipped++
         Write-Host "[SKIP] $name has uncommitted local changes. Skipping pull to avoid overwrite." -ForegroundColor DarkYellow
         continue
     }
 
     Write-Host "[UPDATE] $name (fetch --all --prune && pull --ff-only)" -ForegroundColor Cyan
-    & git -C $repoDir fetch --all --prune
-    if ($LASTEXITCODE -ne 0) {
+    $fetchRes = Invoke-Git -GitArgs @("-C", $repoDir, "fetch", "--all", "--prune")
+    if ($fetchRes.ExitCode -ne 0) {
         $Errors++
         Write-Host "  ERROR: git fetch failed for $name" -ForegroundColor Red
         continue
     }
 
     if (-not [string]::IsNullOrWhiteSpace($Branch)) {
-        & git -C $repoDir checkout $Branch
-        if ($LASTEXITCODE -ne 0) {
+        $coRes = Invoke-Git -GitArgs @("-C", $repoDir, "checkout", $Branch)
+        if ($coRes.ExitCode -ne 0) {
             $Errors++
             Write-Host "  ERROR: git checkout $Branch failed for $name" -ForegroundColor Red
             continue
         }
     }
 
-    & git -C $repoDir pull --ff-only
-    if ($LASTEXITCODE -eq 0) {
+    $pullRes = Invoke-Git -GitArgs @("-C", $repoDir, "pull", "--ff-only")
+    if ($pullRes.ExitCode -eq 0) {
         $Updated++
         Write-Host "  OK: $name is up to date" -ForegroundColor Green
     } else {
