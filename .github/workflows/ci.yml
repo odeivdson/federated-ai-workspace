@@ -12,8 +12,20 @@ jobs:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+      - uses: actions/setup-node@v4
+        with:
+          node-version: "20"
       - name: Validate repos.example.json
-        run: python3 -c "import json; json.load(open('repos.example.json', encoding='utf-8'))"
+        run: node -e "JSON.parse(require('node:fs').readFileSync('repos.example.json', 'utf8'))"
+      - name: Validate architectural brain & contracts
+        run: |
+          if [ "${{ github.event_name }}" = "pull_request" ]; then
+            node scripts/validate-brain.mjs --base-ref "origin/${{ github.base_ref }}"
+          else
+            node scripts/validate-brain.mjs
+          fi
       - name: Validate Bash bootstrap script
         run: |
           bash -n scripts/bootstrap-workspace.sh
@@ -24,6 +36,61 @@ jobs:
           $errors = $null
           [System.Management.Automation.Language.Parser]::ParseFile("scripts/bootstrap-workspace.ps1", [ref]$null, [ref]$errors) | Out-Null
           if ($errors.Count -gt 0) { $errors; exit 1 }
+
+  test-bootstrap-e2e:
+    name: E2E Bootstrap Scripts (Bash & PowerShell)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - name: Test Bash & PowerShell bootstrap against local bare repos
+        run: |
+          set -euo pipefail
+          TMP_ROOT=$(mktemp -d)
+          trap 'rm -rf "$TMP_ROOT" repo workspace.code-workspace' EXIT
+
+          git config --global user.email "ci@example.com"
+          git config --global user.name "CI Runner"
+
+          for svc in svc-a svc-b; do
+            git init --bare "${TMP_ROOT}/${svc}.git"
+            git clone "${TMP_ROOT}/${svc}.git" "${TMP_ROOT}/work-${svc}"
+            echo "# ${svc}" > "${TMP_ROOT}/work-${svc}/README.md"
+            git -C "${TMP_ROOT}/work-${svc}" add README.md
+            git -C "${TMP_ROOT}/work-${svc}" commit -m "init ${svc}"
+            git -C "${TMP_ROOT}/work-${svc}" push origin HEAD:main
+          done
+
+          cat > "${TMP_ROOT}/repos.test.json" <<EOF
+          {
+            "workspaceName": "ci-e2e",
+            "baseUrl": "file://${TMP_ROOT}",
+            "urlSuffix": ".git",
+            "targetDir": "${TMP_ROOT}/cloned-sh",
+            "repositories": [
+              { "order": 1, "name": "svc-a" },
+              { "order": 2, "name": "svc-b", "branch": "main" }
+            ]
+          }
+          EOF
+
+          # 1. Bash: shallow clone + init-agents
+          bash scripts/bootstrap-workspace.sh --config "${TMP_ROOT}/repos.test.json" --shallow --init-agents
+          test -f "${TMP_ROOT}/cloned-sh/svc-a/AGENTS.md"
+          test -f "${TMP_ROOT}/cloned-sh/svc-b/README.md"
+          node -e "const ws = JSON.parse(require('node:fs').readFileSync('workspace.code-workspace', 'utf8')); if (ws.folders.length !== 3) process.exit(1)"
+
+          # 2. Bash: status check + dirty repo skip
+          STATUS_OUT=$(bash scripts/bootstrap-workspace.sh --config "${TMP_ROOT}/repos.test.json" --status)
+          echo "$STATUS_OUT" | grep -q "svc-a"
+          echo "dirty" >> "${TMP_ROOT}/cloned-sh/svc-a/README.md"
+          OUT=$(bash scripts/bootstrap-workspace.sh --config "${TMP_ROOT}/repos.test.json")
+          echo "$OUT" | grep -q "\[SKIP\] svc-a"
+
+          # 3. PowerShell: clone + status + workspace generation
+          pwsh -File scripts/bootstrap-workspace.ps1 -ConfigPath "${TMP_ROOT}/repos.test.json" -TargetDir "${TMP_ROOT}/cloned-ps" -InitAgents
+          pwsh -File scripts/bootstrap-workspace.ps1 -ConfigPath "${TMP_ROOT}/repos.test.json" -TargetDir "${TMP_ROOT}/cloned-ps" -Status
+          test -f "${TMP_ROOT}/cloned-ps/svc-a/AGENTS.md"
+          node -e "const ws = JSON.parse(require('node:fs').readFileSync('workspace.code-workspace', 'utf8')); if (ws.folders.length !== 3) process.exit(1)"
 
   adr-governance:
     name: ADR Architecture Review (ai-adr-reviewer)

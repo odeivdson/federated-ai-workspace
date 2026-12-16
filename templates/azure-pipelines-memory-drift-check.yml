@@ -1,0 +1,37 @@
+# Drop-in Azure Pipelines template for individual microservice repositories
+# Copy to: repo/<service-name>/azure-pipelines-memory-drift.yml (or include as a stage)
+#
+# Purpose: Emits a non-blocking PR warning when architectural files change
+# (routes, messaging, contracts, migrations, or config) without updating docs/service-memory.md.
+
+trigger: none
+
+pr:
+  branches:
+    include:
+      - main
+      - master
+
+pool:
+  vmImage: ubuntu-latest
+
+steps:
+  - checkout: self
+    fetchDepth: 0
+
+  - bash: |
+      set -euo pipefail
+      TARGET_BRANCH="${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}"
+      git fetch origin "$TARGET_BRANCH" --depth=1 || git fetch origin "$TARGET_BRANCH"
+      CHANGED=$(git diff --name-only "origin/${TARGET_BRANCH}...HEAD")
+      echo "Changed files:"
+      echo "$CHANGED"
+
+      ARCH_REGEX='(controller|route|endpoint|consumer|producer|handler|worker|outbox|migration|schema|contract|proto|avsc|kafka|rabbitmq|sqs|sns|appsettings|config)'
+
+      if echo "$CHANGED" | grep -Eiq "$ARCH_REGEX"; then
+        if ! echo "$CHANGED" | grep -Eq '^docs/service-memory\.md$'; then
+          echo "##vso[task.logissue type=warning]Architectural files changed without updating docs/service-memory.md. Run Prompt 03 (prompts/03-sync-feature-memory.md) in federated-ai-workspace if boundaries, contracts, retries/DLQ, or persistence changed."
+        fi
+      fi
+    displayName: "Check Architectural Memory Sync (Non-blocking)"

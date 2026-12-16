@@ -11,7 +11,11 @@ param(
     [string]$ConfigPath = "",
     [string]$BaseUrl = "",
     [string]$TargetDir = "",
-    [string]$Branch = ""
+    [string]$Branch = "",
+    [string]$Only = "",
+    [switch]$Shallow,
+    [switch]$InitAgents,
+    [switch]$Status
 )
 
 $ErrorActionPreference = "Stop"
@@ -69,10 +73,20 @@ $EffectiveTargetDir = if (-not [string]::IsNullOrWhiteSpace($TargetDir)) {
 $UrlSuffix = if ($null -ne $Config.urlSuffix) { [string]$Config.urlSuffix } else { "" }
 $WorkspaceName = if (-not [string]::IsNullOrWhiteSpace([string]$Config.workspaceName)) { [string]$Config.workspaceName } else { "federated-ai-workspace" }
 
-if ([string]::IsNullOrWhiteSpace($EffectiveBaseUrl)) {
-    Write-Host "ERROR: baseUrl must be set in config or via -BaseUrl." -ForegroundColor Red
+$AllRepos = @($Config.repositories | Sort-Object -Property order)
+$Repos = $AllRepos
+if (-not [string]::IsNullOrWhiteSpace($Only)) {
+    $OnlySet = @($Only.Split(',') | ForEach-Object { $_.Trim() } | Where-Object { $_ -ne "" })
+    $Repos = @($AllRepos | Where-Object { $OnlySet -contains [string]$_.name })
+}
+
+$NeedsBaseUrl = @($Repos | Where-Object { [string]::IsNullOrWhiteSpace([string]$_.url) }).Count -gt 0
+if (-not $Status -and $NeedsBaseUrl -and [string]::IsNullOrWhiteSpace($EffectiveBaseUrl)) {
+    Write-Host "ERROR: baseUrl must be set in config or via -BaseUrl when a repository has no explicit 'url'." -ForegroundColor Red
     exit 1
 }
+
+$TemplateAgents = Join-Path $RootDir "templates\service-AGENTS.md.example"
 
 $TargetPath = if ([System.IO.Path]::IsPathRooted($EffectiveTargetDir)) {
     $EffectiveTargetDir
@@ -85,7 +99,47 @@ if (-not (Test-Path $TargetPath)) {
     Write-Host "Created target directory: $TargetPath" -ForegroundColor DarkGray
 }
 
-$Repos = @($Config.repositories | Sort-Object -Property order)
+if ($Status) {
+    Write-Host ""
+    Write-Host "=== Federated Workspace Morning Status ($WorkspaceName) ===" -ForegroundColor Cyan
+    Write-Host ("{0,-24} {1,-22} {2,-16} {3}" -f "Repository", "Branch", "Remote Sync", "Working Tree")
+    Write-Host ("{0,-24} {1,-22} {2,-16} {3}" -f ("-" * 24), ("-" * 22), ("-" * 16), ("-" * 18))
+
+    foreach ($repo in $Repos) {
+        $name = [string]$repo.name
+        if ([string]::IsNullOrWhiteSpace($name)) { continue }
+        $repoDir = Join-Path $TargetPath $name
+
+        if (-not (Test-Path $repoDir)) {
+            Write-Host ("{0,-24} {1,-22} {2,-16} {3}" -f $name, "-", "-", "not cloned") -ForegroundColor DarkGray
+            continue
+        }
+        if (-not (Test-Path (Join-Path $repoDir ".git"))) {
+            Write-Host ("{0,-24} {1,-22} {2,-16} {3}" -f $name, "-", "-", "not a git repo") -ForegroundColor DarkYellow
+            continue
+        }
+
+        $brRes = Invoke-Git -GitArgs @("-C", $repoDir, "rev-parse", "--abbrev-ref", "HEAD")
+        $curBranch = if ($brRes.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($brRes.Output)) { $brRes.Output } else { "detached" }
+
+        $abRes = Invoke-Git -GitArgs @("-C", $repoDir, "rev-list", "--left-right", "--count", "HEAD...@{upstream}")
+        $syncText = "no upstream"
+        if ($abRes.ExitCode -eq 0 -and $abRes.Output -match '^(\d+)\s+(\d+)$') {
+            $ahead = [int]$Matches[1]
+            $behind = [int]$Matches[2]
+            $syncText = if ($ahead -eq 0 -and $behind -eq 0) { "in sync" } else { "+$ahead / -$behind" }
+        }
+
+        $stRes = Invoke-Git -GitArgs @("-C", $repoDir, "status", "--porcelain")
+        $dirtyLines = @($stRes.Output -split "`r?`n" | Where-Object { -not [string]::IsNullOrWhiteSpace($_) })
+        $dirtyText = if ($dirtyLines.Count -eq 0) { "clean" } else { "$($dirtyLines.Count) dirty file(s)" }
+        $rowColor = if ($dirtyLines.Count -gt 0) { "Yellow" } elseif ($syncText -ne "in sync") { "Cyan" } else { "Green" }
+
+        Write-Host ("{0,-24} {1,-22} {2,-16} {3}" -f $name, $curBranch, $syncText, $dirtyText) -ForegroundColor $rowColor
+    }
+    Write-Host ""
+    exit 0
+}
 
 $Cloned = 0
 $Updated = 0
@@ -106,30 +160,59 @@ foreach ($repo in $Repos) {
     $name = [string]$repo.name
     if ([string]::IsNullOrWhiteSpace($name)) { continue }
 
-    if ($EffectiveBaseUrl.EndsWith(":")) {
+    $repoUrlOverride = [string]$repo.url
+    if (-not [string]::IsNullOrWhiteSpace($repoUrlOverride)) {
+        $repoUrl = $repoUrlOverride
+    } elseif ($EffectiveBaseUrl.EndsWith(":")) {
         $repoUrl = "$EffectiveBaseUrl$name$UrlSuffix"
     } else {
         $repoUrl = "$($EffectiveBaseUrl.TrimEnd('/'))/$name$UrlSuffix"
+    }
+
+    $effectiveRepoBranch = if (-not [string]::IsNullOrWhiteSpace($Branch)) {
+        $Branch
+    } elseif (-not [string]::IsNullOrWhiteSpace([string]$repo.branch)) {
+        [string]$repo.branch
+    } else {
+        ""
     }
 
     $repoDir = Join-Path $TargetPath $name
 
     if (-not (Test-Path $repoDir)) {
         Write-Host "[CLONE] $name <- $repoUrl" -ForegroundColor Yellow
-        $gitArgs = if (-not [string]::IsNullOrWhiteSpace($Branch)) {
-            @("clone", "--branch", $Branch, $repoUrl, $repoDir)
-        } else {
-            @("clone", $repoUrl, $repoDir)
+        $gitArgs = @("clone")
+        if ($Shallow) {
+            $gitArgs += @("--depth", "1")
         }
+        if (-not [string]::IsNullOrWhiteSpace($effectiveRepoBranch)) {
+            $gitArgs += @("--branch", $effectiveRepoBranch)
+        }
+        $gitArgs += @($repoUrl, $repoDir)
         $res = Invoke-Git -GitArgs $gitArgs
         if ($res.ExitCode -eq 0) {
             $Cloned++
             Write-Host "  OK: Cloned $name" -ForegroundColor Green
+            if ($InitAgents -and (Test-Path $TemplateAgents)) {
+                $svcAgents = Join-Path $repoDir "AGENTS.md"
+                if (-not (Test-Path $svcAgents)) {
+                    Copy-Item -Path $TemplateAgents -Destination $svcAgents
+                    Write-Host "  INIT: Copied service AGENTS.md to $name" -ForegroundColor DarkCyan
+                }
+            }
         } else {
             $Errors++
             Write-Host "  ERROR: Failed to clone $name (exit $($res.ExitCode)): $($res.Output)" -ForegroundColor Red
         }
         continue
+    }
+
+    if ($InitAgents -and (Test-Path $TemplateAgents)) {
+        $svcAgents = Join-Path $repoDir "AGENTS.md"
+        if (-not (Test-Path $svcAgents)) {
+            Copy-Item -Path $TemplateAgents -Destination $svcAgents
+            Write-Host "  INIT: Copied service AGENTS.md to $name" -ForegroundColor DarkCyan
+        }
     }
 
     if (-not (Test-Path (Join-Path $repoDir ".git"))) {
@@ -159,11 +242,11 @@ foreach ($repo in $Repos) {
         continue
     }
 
-    if (-not [string]::IsNullOrWhiteSpace($Branch)) {
-        $coRes = Invoke-Git -GitArgs @("-C", $repoDir, "checkout", $Branch)
+    if (-not [string]::IsNullOrWhiteSpace($effectiveRepoBranch)) {
+        $coRes = Invoke-Git -GitArgs @("-C", $repoDir, "checkout", $effectiveRepoBranch)
         if ($coRes.ExitCode -ne 0) {
             $Errors++
-            Write-Host "  ERROR: git checkout $Branch failed for $name" -ForegroundColor Red
+            Write-Host "  ERROR: git checkout $effectiveRepoBranch failed for $name" -ForegroundColor Red
             continue
         }
     }
@@ -186,7 +269,7 @@ $Folders = @(
     }
 )
 
-foreach ($repo in $Repos) {
+foreach ($repo in $AllRepos) {
     $name = [string]$repo.name
     $repoDir = Join-Path $TargetPath $name
     if (Test-Path $repoDir) {

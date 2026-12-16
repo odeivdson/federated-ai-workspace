@@ -31,6 +31,8 @@ federated-ai-workspace/               <-- Architectural Brain (this Git repo)
 │   ├── 01-contracts-and-topics.md    <-- Event envelope & producer/consumer contract matrix
 │   └── services/
 │       └── _service-template.md      <-- Standardized, low-token service memory sheet
+├── plans/                            <-- Project & cross-service execution plans
+│   └── _plan-template.md             <-- Standardized execution plan template
 ├── prompts/                          <-- Copy-paste operational prompts (map, consolidate, sync, audit)
 ├── scripts/
 │   ├── bootstrap-workspace.ps1       <-- Windows / PowerShell 5.1+ & 7+ bootstrap
@@ -100,7 +102,12 @@ chmod +x ./scripts/bootstrap-workspace.sh
 ./scripts/bootstrap-workspace.sh
 ```
 
-> Both scripts clone missing repos, safely `git fetch --all --prune && git pull --ff-only` clean repos, skip repos with uncommitted changes, and generate `workspace.code-workspace`. You can also override settings via CLI flags (`-BaseUrl`, `-TargetDir`, `-Branch` or `--base-url`, `--target-dir`, `--branch`).
+> Both scripts clone missing repos, safely `git fetch --all --prune && git pull --ff-only` clean repos, skip repos with uncommitted changes, and generate `workspace.code-workspace`.
+>
+> **Morning Sync Options:**
+> - Fast onboarding: add `-Shallow` (`--shallow`) for `--depth 1` clones, or `-Only "svc-01-ingest,svc-02-enrich"` (`--only`) to sync specific services.
+> - First-time service setup: add `-InitAgents` (`--init-agents`) to copy `templates/service-AGENTS.md.example` into any service repo missing an `AGENTS.md`.
+> - Per-repo overrides: individual entries in `repos.local.json` may specify optional `"url"` and `"branch"` fields.
 
 ### 3. Map & Consolidate Service Memory
 
@@ -108,10 +115,24 @@ Open `workspace.code-workspace` in your AI-enabled IDE and run:
 1. [`prompts/01-map-single-service.md`](prompts/01-map-single-service.md) for each service.
 2. [`prompts/02-consolidate-e2e-flow.md`](prompts/02-consolidate-e2e-flow.md) to synchronize the E2E flow and contract matrix.
 
-### 4. Sync Features & Audit Reliability
+### 4. Daily Developer Workflow (Self-Service)
 
-- After implementing a feature: run [`prompts/03-sync-feature-memory.md`](prompts/03-sync-feature-memory.md).
-- Before production releases or incidents: run [`prompts/04-audit-message-loss-and-duplication.md`](prompts/04-audit-message-loss-and-duplication.md) to catch silent message loss and non-idempotent handlers.
+Developers have full autonomy to run every step locally without waiting on platform teams:
+
+1. **Morning Status Check (read-only):** See branch, ahead/behind, and dirty files across all services before pulling:
+   - Windows: `powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap-workspace.ps1 -Status`
+   - Linux/macOS: `./scripts/bootstrap-workspace.sh --status`
+2. **Morning Sync:** Pull clean repos safely (`git pull --ff-only`, skipping dirty ones):
+   - Windows: `powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap-workspace.ps1`
+   - Linux/macOS: `./scripts/bootstrap-workspace.sh`
+3. **Plan Cross-Service Work:** Run [`prompts/05-plan-cross-service-change.md`](prompts/05-plan-cross-service-change.md) to save an incremental plan under `plans/` before editing code.
+4. **Sync Feature Memory & Audit Reliability:**
+   - After implementing a feature: run [`prompts/03-sync-feature-memory.md`](prompts/03-sync-feature-memory.md).
+   - Before production releases or incidents: run [`prompts/04-audit-message-loss-and-duplication.md`](prompts/04-audit-message-loss-and-duplication.md) to catch silent message loss and non-idempotent handlers.
+5. **Pre-PR Self-Check (zero LLM tokens):**
+   ```bash
+   node scripts/validate-brain.mjs --base-ref origin/main
+   ```
 
 ### Optional: Compose with `federated-ai-skills`
 
@@ -119,7 +140,18 @@ For reusable engineering skills (`spec-to-plan`, `contract-driven-implementation
 
 ```bash
 git submodule add https://github.com/odeivdson/federated-ai-skills.git .ai/skills
+cp .ai/workspace.context.yaml.example .ai/workspace.context.yaml
 ```
+
+### Automated Governance & Anti-Drift
+
+- **Validate architectural brain & contracts locally (zero LLM tokens):**
+  ```bash
+  node scripts/validate-brain.mjs --strict
+  ```
+- **Formal event schemas:** Machine-readable JSON Schemas live in [`contracts/`](contracts/README.md). Use `--base-ref origin/main` in `validate-brain.py` to catch breaking schema changes before opening a PR.
+- **Execution plans:** Store cross-service or feature execution plans in [`plans/`](plans/README.md) using [`plans/_plan-template.md`](plans/_plan-template.md).
+- **Prevent drift in service PRs:** Copy [`templates/service-memory-drift-check.yml`](templates/service-memory-drift-check.yml) (GitHub Actions) or [`templates/azure-pipelines-memory-drift-check.yml`](templates/azure-pipelines-memory-drift-check.yml) (Azure DevOps) into each microservice repository.
 
 ---
 

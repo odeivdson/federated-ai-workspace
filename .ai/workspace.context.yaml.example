@@ -1,0 +1,13 @@
+# Optional workspace context for federated-ai-skills
+# Copy to .ai/workspace.context.yaml when attaching https://github.com/odeivdson/federated-ai-skills
+
+WORKSPACE_NAME: order-pipeline-workspace
+PROJECT_STACK: multi-service-event-driven
+CTX_INSTRUCTIONS_FILE: AGENTS.md
+CONTRACTS_DIR: contracts
+ADR_DIR: docs/adr
+FLOW_DOC: docs/00-flow-overview.md
+CONTRACTS_DOC: docs/01-contracts-and-topics.md
+SERVICES_DIR: docs/services
+PLANS_DIR: plans
+DEFAULT_TEST_CMD: "Run the repository's existing automated test suite"

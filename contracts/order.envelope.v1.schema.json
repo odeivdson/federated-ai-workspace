@@ -1,0 +1,46 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://federated-ai-workspace.local/contracts/order.envelope.v1.schema.json",
+  "title": "Standard Order Pipeline Event Envelope (v1)",
+  "type": "object",
+  "required": [
+    "eventId",
+    "eventType",
+    "correlationId",
+    "orderId",
+    "occurredAt",
+    "payload"
+  ],
+  "properties": {
+    "eventId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Unique identifier for idempotent consumer deduplication."
+    },
+    "eventType": {
+      "type": "string",
+      "pattern": "^[a-z0-9_.]+\\.v[0-9]+$",
+      "description": "Versioned event type name (e.g., order.ingested.v1)."
+    },
+    "correlationId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "End-to-end distributed tracing correlation identifier."
+    },
+    "orderId": {
+      "type": "string",
+      "format": "uuid",
+      "description": "Partition/routing key for per-order ordering."
+    },
+    "occurredAt": {
+      "type": "string",
+      "format": "date-time",
+      "description": "UTC ISO-8601 timestamp when the event was produced."
+    },
+    "payload": {
+      "type": "object",
+      "description": "Event-specific domain payload."
+    }
+  },
+  "additionalProperties": true
+}

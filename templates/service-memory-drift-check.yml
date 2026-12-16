@@ -1,0 +1,74 @@
+# Drop-in GitHub Actions workflow for individual microservice repositories
+# Copy to: repo/<service-name>/.github/workflows/service-memory-drift-check.yml
+#
+# Purpose: Reminds PR authors to run Prompt 03 (sync-feature-memory) ONLY when
+# architectural boundaries change (routes, messaging, schemas, migrations, or config),
+# keeping trivial PRs completely noise-free.
+
+name: Service Memory Drift Check
+
+on:
+  pull_request:
+    types: [opened, synchronize, reopened]
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  check-memory-drift:
+    name: Check Architectural Memory Sync
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          fetch-depth: 0
+
+      - name: Detect architectural changes without service-memory.md update
+        id: drift
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          HEAD_SHA: ${{ github.event.pull_request.head.sha }}
+        run: |
+          CHANGED=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+          echo "Changed files:"
+          echo "$CHANGED"
+
+          # Adjust path regexes to match your service's stack
+          ARCH_REGEX='(controller|route|endpoint|consumer|producer|handler|worker|outbox|migration|schema|contract|proto|avsc|kafka|rabbitmq|sqs|sns|appsettings|config)'
+
+          if echo "$CHANGED" | grep -Eiq "$ARCH_REGEX"; then
+            if ! echo "$CHANGED" | grep -Eq '^docs/service-memory\.md$'; then
+              echo "drift=true" >> "$GITHUB_OUTPUT"
+              exit 0
+            fi
+          fi
+          echo "drift=false" >> "$GITHUB_OUTPUT"
+
+      - name: Comment reminder on PR (non-blocking)
+        if: steps.drift.outputs.drift == 'true'
+        uses: actions/github-script@v7
+        with:
+          script: |
+            const marker = '<!-- service-memory-drift-check -->';
+            const body = `${marker}
+            ### Architectural Memory Sync Reminder
+            This PR modifies files that may affect service boundaries (routes, messaging, contracts, migrations, or config), but \`docs/service-memory.md\` was not updated.
+
+            - If external behavior, contracts, retries/DLQ, or persistence changed, please run **Prompt 03** (\`prompts/03-sync-feature-memory.md\`) from \`federated-ai-workspace\`.
+            - If this was an internal refactor with no boundary changes, you can safely ignore this reminder.`;
+
+            const { data: comments } = await github.rest.issues.listComments({
+              owner: context.repo.owner,
+              repo: context.repo.repo,
+              issue_number: context.issue.number,
+            });
+
+            if (!comments.some(c => c.body && c.body.includes(marker))) {
+              await github.rest.issues.createComment({
+                owner: context.repo.owner,
+                repo: context.repo.repo,
+                issue_number: context.issue.number,
+                body,
+              });
+            }

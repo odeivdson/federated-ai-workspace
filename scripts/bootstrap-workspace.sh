@@ -8,6 +8,10 @@ CONFIG_PATH=""
 BASE_URL_OVERRIDE=""
 TARGET_DIR_OVERRIDE=""
 BRANCH=""
+ONLY=""
+SHALLOW=0
+INIT_AGENTS=0
+STATUS_MODE=0
 
 usage() {
   cat <<EOF
@@ -17,7 +21,11 @@ Options:
   --config <path>       Path to repos JSON config (default: ./repos.local.json if present, else ./repos.example.json)
   --base-url <url>      Override baseUrl from config
   --target-dir <dir>    Override targetDir from config (default: repo)
-  --branch <name>       Optional branch to clone/checkout
+  --branch <name>       Optional branch to clone/checkout (overrides per-repo branch)
+  --only <csv>          Comma-separated repository names to sync
+  --shallow             Use --depth 1 when cloning missing repositories
+  --init-agents         Copy templates/service-AGENTS.md.example to repo/<svc>/AGENTS.md if missing
+  --status              Print consolidated branch/sync/dirty status without modifying files
   -h, --help            Show this help message
 EOF
 }
@@ -39,6 +47,22 @@ while [[ $# -gt 0 ]]; do
     --branch)
       BRANCH="$2"
       shift 2
+      ;;
+    --only)
+      ONLY="$2"
+      shift 2
+      ;;
+    --shallow)
+      SHALLOW=1
+      shift
+      ;;
+    --init-agents)
+      INIT_AGENTS=1
+      shift
+      ;;
+    --status)
+      STATUS_MODE=1
+      shift
       ;;
     -h|--help)
       usage
@@ -81,27 +105,30 @@ GRAY='\033[0;90m'
 NC='\033[0m'
 
 read_config() {
-  if command -v jq >/dev/null 2>&1; then
+  if command -v node >/dev/null 2>&1; then
+    eval "$(node -e '
+      const fs = require("node:fs");
+      const cfg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      const q = (s) => "'"'"'" + String(s ?? "").replace(/'\''/g, "'\''\"'\''\"'\''") + "'"'"'";
+      const lines = (cfg.repositories || [])
+        .slice()
+        .sort((a, b) => (a.order || 0) - (b.order || 0))
+        .filter((r) => r && r.name)
+        .map((r) => `${r.name}\t${r.url || ""}\t${r.branch || ""}`);
+      console.log(`WORKSPACE_NAME=${q(cfg.workspaceName || "federated-ai-workspace")}`);
+      console.log(`CFG_BASE_URL=${q(cfg.baseUrl || "")}`);
+      console.log(`CFG_TARGET_DIR=${q(cfg.targetDir || "repo")}`);
+      console.log(`URL_SUFFIX=${q(cfg.urlSuffix || "")}`);
+      console.log(`REPO_LINES=${q(lines.join("\n"))}`);
+    ' "$CONFIG_PATH")"
+  elif command -v jq >/dev/null 2>&1; then
     WORKSPACE_NAME=$(jq -r '.workspaceName // "federated-ai-workspace"' "$CONFIG_PATH")
     CFG_BASE_URL=$(jq -r '.baseUrl // ""' "$CONFIG_PATH")
     CFG_TARGET_DIR=$(jq -r '.targetDir // "repo"' "$CONFIG_PATH")
     URL_SUFFIX=$(jq -r '.urlSuffix // ""' "$CONFIG_PATH")
-    REPO_NAMES=$(jq -r '.repositories | sort_by(.order) | .[].name' "$CONFIG_PATH")
-  elif command -v python3 >/dev/null 2>&1; then
-    eval "$(python3 - "$CONFIG_PATH" <<'PY'
-import json, shlex, sys
-with open(sys.argv[1], "r", encoding="utf-8") as f:
-    cfg = json.load(f)
-print(f"WORKSPACE_NAME={shlex.quote(cfg.get('workspaceName') or 'federated-ai-workspace')}")
-print(f"CFG_BASE_URL={shlex.quote(cfg.get('baseUrl') or '')}")
-print(f"CFG_TARGET_DIR={shlex.quote(cfg.get('targetDir') or 'repo')}")
-print(f"URL_SUFFIX={shlex.quote(cfg.get('urlSuffix') or '')}")
-names = [r["name"] for r in sorted(cfg.get("repositories", []), key=lambda x: x.get("order", 0)) if r.get("name")]
-print("REPO_NAMES=" + shlex.quote("\n".join(names)))
-PY
-)"
+    REPO_LINES=$(jq -r '.repositories | sort_by(.order) | .[] | "\(.name // "")\t\(.url // "")\t\(.branch // "")"' "$CONFIG_PATH")
   else
-    echo "ERROR: Either 'jq' or 'python3' is required to parse $CONFIG_PATH." >&2
+    echo "ERROR: Either 'node' or 'jq' is required to parse $CONFIG_PATH." >&2
     exit 1
   fi
 }
@@ -110,9 +137,34 @@ read_config
 
 EFFECTIVE_BASE_URL="${BASE_URL_OVERRIDE:-$CFG_BASE_URL}"
 EFFECTIVE_TARGET_DIR="${TARGET_DIR_OVERRIDE:-$CFG_TARGET_DIR}"
+TEMPLATE_AGENTS="${ROOT_DIR}/templates/service-AGENTS.md.example"
 
-if [[ -z "$EFFECTIVE_BASE_URL" ]]; then
-  echo "ERROR: baseUrl must be set in config or via --base-url." >&2
+is_selected() {
+  local candidate="$1"
+  [[ -z "$ONLY" ]] && return 0
+  local IFS=','
+  for item in $ONLY; do
+    item="${item#"${item%%[![:space:]]*}"}"
+    item="${item%"${item##*[![:space:]]}"}"
+    if [[ "$item" == "$candidate" ]]; then
+      return 0
+    fi
+  done
+  return 1
+}
+
+NEEDS_BASE_URL=0
+while IFS=$'\t' read -r name repo_url_override _repo_branch; do
+  [[ -z "$name" ]] && continue
+  is_selected "$name" || continue
+  if [[ -z "$repo_url_override" ]]; then
+    NEEDS_BASE_URL=1
+    break
+  fi
+done <<< "$REPO_LINES"
+
+if [[ $STATUS_MODE -eq 0 && $NEEDS_BASE_URL -eq 1 && -z "$EFFECTIVE_BASE_URL" ]]; then
+  echo "ERROR: baseUrl must be set in config or via --base-url when a repository has no explicit 'url'." >&2
   exit 1
 fi
 
@@ -120,6 +172,52 @@ if [[ "$EFFECTIVE_TARGET_DIR" = /* ]]; then
   TARGET_PATH="$EFFECTIVE_TARGET_DIR"
 else
   TARGET_PATH="${ROOT_DIR}/${EFFECTIVE_TARGET_DIR}"
+fi
+
+if [[ $STATUS_MODE -eq 1 ]]; then
+  echo ""
+  echo -e "${CYAN}=== Federated Workspace Morning Status (${WORKSPACE_NAME}) ===${NC}"
+  printf "%-24s %-22s %-16s %s\n" "Repository" "Branch" "Remote Sync" "Working Tree"
+  printf "%-24s %-22s %-16s %s\n" "------------------------" "----------------------" "----------------" "------------------"
+  while IFS=$'\t' read -r name _url _branch; do
+    [[ -z "$name" ]] && continue
+    is_selected "$name" || continue
+    repo_dir="${TARGET_PATH}/${name}"
+
+    if [[ ! -d "$repo_dir" ]]; then
+      printf "${GRAY}%-24s %-22s %-16s %s${NC}\n" "$name" "-" "-" "not cloned"
+      continue
+    fi
+    if [[ ! -d "${repo_dir}/.git" ]]; then
+      printf "${YELLOW}%-24s %-22s %-16s %s${NC}\n" "$name" "-" "-" "not a git repo"
+      continue
+    fi
+
+    cur_branch=$(git -C "$repo_dir" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "detached")
+    sync_text="no upstream"
+    if counts=$(git -C "$repo_dir" rev-list --left-right --count HEAD...@{upstream} 2>/dev/null); then
+      ahead=$(echo "$counts" | awk '{print $1}')
+      behind=$(echo "$counts" | awk '{print $2}')
+      if [[ "$ahead" == "0" && "$behind" == "0" ]]; then
+        sync_text="in sync"
+      else
+        sync_text="+${ahead} / -${behind}"
+      fi
+    fi
+
+    dirty_count=$(git -C "$repo_dir" status --porcelain | wc -l | tr -d ' ')
+    if [[ "$dirty_count" == "0" ]]; then
+      dirty_text="clean"
+      color="$GREEN"
+      [[ "$sync_text" != "in sync" ]] && color="$CYAN"
+    else
+      dirty_text="${dirty_count} dirty file(s)"
+      color="$YELLOW"
+    fi
+    printf "${color}%-24s %-22s %-16s %s${NC}\n" "$name" "$cur_branch" "$sync_text" "$dirty_text"
+  done <<< "$REPO_LINES"
+  echo ""
+  exit 0
 fi
 
 mkdir -p "$TARGET_PATH"
@@ -139,37 +237,48 @@ if [[ -n "$BRANCH" ]]; then
 fi
 echo ""
 
-while IFS= read -r name; do
+while IFS=$'\t' read -r name repo_url_override repo_branch_override; do
   [[ -z "$name" ]] && continue
+  is_selected "$name" || continue
 
-  if [[ "$EFFECTIVE_BASE_URL" == *: ]]; then
+  if [[ -n "$repo_url_override" ]]; then
+    repo_url="$repo_url_override"
+  elif [[ "$EFFECTIVE_BASE_URL" == *: ]]; then
     repo_url="${EFFECTIVE_BASE_URL}${name}${URL_SUFFIX}"
   else
     repo_url="${EFFECTIVE_BASE_URL%/}/${name}${URL_SUFFIX}"
   fi
 
+  effective_repo_branch="${BRANCH:-$repo_branch_override}"
   repo_dir="${TARGET_PATH}/${name}"
 
   if [[ ! -d "$repo_dir" ]]; then
     echo -e "${YELLOW}[CLONE] ${name} <- ${repo_url}${NC}"
-    if [[ -n "$BRANCH" ]]; then
-      if git clone --branch "$BRANCH" "$repo_url" "$repo_dir"; then
-        CLONED=$((CLONED + 1))
-        echo -e "  ${GREEN}OK: Cloned ${name}${NC}"
-      else
-        ERRORS=$((ERRORS + 1))
-        echo -e "  ${RED}ERROR: Failed to clone ${name}${NC}"
+    clone_args=(clone)
+    if [[ $SHALLOW -eq 1 ]]; then
+      clone_args+=(--depth 1)
+    fi
+    if [[ -n "$effective_repo_branch" ]]; then
+      clone_args+=(--branch "$effective_repo_branch")
+    fi
+    clone_args+=("$repo_url" "$repo_dir")
+    if git "${clone_args[@]}"; then
+      CLONED=$((CLONED + 1))
+      echo -e "  ${GREEN}OK: Cloned ${name}${NC}"
+      if [[ $INIT_AGENTS -eq 1 && -f "$TEMPLATE_AGENTS" && ! -f "${repo_dir}/AGENTS.md" ]]; then
+        cp "$TEMPLATE_AGENTS" "${repo_dir}/AGENTS.md"
+        echo -e "  ${CYAN}INIT: Copied service AGENTS.md to ${name}${NC}"
       fi
     else
-      if git clone "$repo_url" "$repo_dir"; then
-        CLONED=$((CLONED + 1))
-        echo -e "  ${GREEN}OK: Cloned ${name}${NC}"
-      else
-        ERRORS=$((ERRORS + 1))
-        echo -e "  ${RED}ERROR: Failed to clone ${name}${NC}"
-      fi
+      ERRORS=$((ERRORS + 1))
+      echo -e "  ${RED}ERROR: Failed to clone ${name}${NC}"
     fi
     continue
+  fi
+
+  if [[ $INIT_AGENTS -eq 1 && -f "$TEMPLATE_AGENTS" && ! -f "${repo_dir}/AGENTS.md" ]]; then
+    cp "$TEMPLATE_AGENTS" "${repo_dir}/AGENTS.md"
+    echo -e "  ${CYAN}INIT: Copied service AGENTS.md to ${name}${NC}"
   fi
 
   if [[ ! -d "${repo_dir}/.git" ]]; then
@@ -191,10 +300,10 @@ while IFS= read -r name; do
     continue
   fi
 
-  if [[ -n "$BRANCH" ]]; then
-    if ! git -C "$repo_dir" checkout "$BRANCH"; then
+  if [[ -n "$effective_repo_branch" ]]; then
+    if ! git -C "$repo_dir" checkout "$effective_repo_branch"; then
       ERRORS=$((ERRORS + 1))
-      echo -e "  ${RED}ERROR: git checkout ${BRANCH} failed for ${name}${NC}"
+      echo -e "  ${RED}ERROR: git checkout ${effective_repo_branch} failed for ${name}${NC}"
       continue
     fi
   fi
@@ -206,7 +315,7 @@ while IFS= read -r name; do
     ERRORS=$((ERRORS + 1))
     echo -e "  ${RED}ERROR: git pull --ff-only failed for ${name}${NC}"
   fi
-done <<< "$REPO_NAMES"
+done <<< "$REPO_LINES"
 
 # Generate workspace.code-workspace
 WORKSPACE_FILE="${ROOT_DIR}/workspace.code-workspace"
@@ -217,7 +326,7 @@ WORKSPACE_FILE="${ROOT_DIR}/workspace.code-workspace"
   echo "      \"name\": \"${WORKSPACE_NAME} (Architecture Brain)\","
   echo "      \"path\": \".\""
   echo "    }"
-  while IFS= read -r name; do
+  while IFS=$'\t' read -r name _url _branch; do
     [[ -z "$name" ]] && continue
     if [[ -d "${TARGET_PATH}/${name}" ]]; then
       if [[ "$EFFECTIVE_TARGET_DIR" = /* ]]; then
@@ -230,7 +339,7 @@ WORKSPACE_FILE="${ROOT_DIR}/workspace.code-workspace"
       echo "      \"path\": \"${folder_path}\""
       echo "    }"
     fi
-  done <<< "$REPO_NAMES"
+  done <<< "$REPO_LINES"
   echo "  ],"
   echo "  \"settings\": {"
   echo "    \"files.exclude\": {"
