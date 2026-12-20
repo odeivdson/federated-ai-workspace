@@ -38,3 +38,10 @@
 
 - **Latency / Bottlenecks:** `<e.g., External enrichment API p99 ~350ms>`
 - **Concurrency / Ordering:** `<e.g., Partitioned by orderId; max 10 concurrent workers>`
+
+## Operational Links (Optional — no secrets)
+
+- **Dashboard / Metrics:** `<URL or name>`
+- **Logs / APM:** `<Query link or service name>`
+- **Alerts Channel / Owner:** `<#team-channel / @team>`
+- **DLQ Runbook:** `<Link or procedure reference>`

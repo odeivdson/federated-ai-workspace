@@ -1,0 +1,8 @@
+#!/usr/bin/env sh
+set -eu
+
+if command -v node >/dev/null 2>&1; then
+  node scripts/validate-brain.mjs
+else
+  echo "WARN: 'node' not found; skipping validate-brain.mjs pre-commit check." >&2
+fi
