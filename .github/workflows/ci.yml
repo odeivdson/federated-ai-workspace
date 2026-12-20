@@ -94,11 +94,98 @@ jobs:
           OUT=$(bash scripts/bootstrap-workspace.sh --config "${TMP_ROOT}/repos.test.json")
           echo "$OUT" | grep -q "\[SKIP\] svc-a"
 
-          # 3. PowerShell: clone + status + workspace generation
+          # 3. Bash: --check-config + negative security tests + JSON escaping
+          bash scripts/bootstrap-workspace.sh --config "${TMP_ROOT}/repos.test.json" --check-config
+          cat > "${TMP_ROOT}/repos.evil.json" <<EOF
+          {
+            "workspaceName": "evil\"quote\\test",
+            "baseUrl": "https://user:supersecret@example.com/org",
+            "targetDir": "${TMP_ROOT}/evil",
+            "repositories": [
+              { "order": 1, "name": "../escape" },
+              { "order": 2, "name": "bad-url", "url": "--upload-pack=id" },
+              { "order": 3, "name": "bad-branch", "url": "https://tok123@example.com/a.git", "branch": "--evil" }
+            ]
+          }
+          EOF
+          set +e
+          EVIL_SH=$(bash scripts/bootstrap-workspace.sh --config "${TMP_ROOT}/repos.evil.json" --check-config 2>&1)
+          EVIL_SH_EXIT=$?
+          set -e
+          test "$EVIL_SH_EXIT" -ne 0
+          echo "$EVIL_SH" | grep -q "Invalid repo name"
+          echo "$EVIL_SH" | grep -q "Invalid URL"
+          echo "$EVIL_SH" | grep -q "Invalid branch"
+          if echo "$EVIL_SH" | grep -Eq "supersecret|tok123"; then
+            echo "ERROR: credential leaked in bash output"
+            exit 1
+          fi
+
+          # 4. PowerShell: clone + status + check-config + workspace generation + negative security test
+          pwsh -File scripts/bootstrap-workspace.ps1 -ConfigPath "${TMP_ROOT}/repos.test.json" -CheckConfig
           pwsh -File scripts/bootstrap-workspace.ps1 -ConfigPath "${TMP_ROOT}/repos.test.json" -TargetDir "${TMP_ROOT}/cloned-ps" -InitAgents
           pwsh -File scripts/bootstrap-workspace.ps1 -ConfigPath "${TMP_ROOT}/repos.test.json" -TargetDir "${TMP_ROOT}/cloned-ps" -Status
           test -f "${TMP_ROOT}/cloned-ps/svc-a/AGENTS.md"
           node -e "const ws = JSON.parse(require('node:fs').readFileSync('workspace.code-workspace', 'utf8')); if (ws.folders.length !== 3) process.exit(1)"
+          set +e
+          EVIL_PS=$(pwsh -File scripts/bootstrap-workspace.ps1 -ConfigPath "${TMP_ROOT}/repos.evil.json" -CheckConfig 2>&1)
+          EVIL_PS_EXIT=$?
+          set -e
+          test "$EVIL_PS_EXIT" -ne 0
+          echo "$EVIL_PS" | grep -q "Invalid repo name"
+          echo "$EVIL_PS" | grep -q "Invalid URL"
+          echo "$EVIL_PS" | grep -q "Invalid branch"
+          if echo "$EVIL_PS" | grep -Eq "supersecret|tok123"; then
+            echo "ERROR: credential leaked in PowerShell output"
+            exit 1
+          fi
+
+          # 5. Bash: JSON escaping for workspace.code-workspace with quotes/backslashes
+          cat > "${TMP_ROOT}/repos.quote.json" <<EOF
+          {
+            "workspaceName": "ws \"quoted\" \\\\ name",
+            "baseUrl": "file://${TMP_ROOT}",
+            "urlSuffix": ".git",
+            "targetDir": "${TMP_ROOT}/cloned-sh",
+            "repositories": [
+              { "order": 1, "name": "svc-a" }
+            ]
+          }
+          EOF
+          bash scripts/bootstrap-workspace.sh --config "${TMP_ROOT}/repos.quote.json"
+          node -e "const ws = JSON.parse(require('node:fs').readFileSync('workspace.code-workspace', 'utf8')); if (!ws.folders[0].name.includes('quoted')) process.exit(1)"
+
+  test-bootstrap-windows:
+    name: Windows PowerShell 5.1 Bootstrap Smoke & Security
+    runs-on: windows-latest
+    steps:
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
+      - name: Parse and verify PowerShell 5.1 compatibility & guards
+        shell: powershell
+        run: |
+          $errors = $null
+          [System.Management.Automation.Language.Parser]::ParseFile("scripts/bootstrap-workspace.ps1", [ref]$null, [ref]$errors) | Out-Null
+          if ($errors.Count -gt 0) { $errors; exit 1 }
+          powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap-workspace.ps1 -CheckConfig
+          if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
+          $tmpCfg = Join-Path $env:TEMP "evil-repos.json"
+          @'
+          {
+            "workspaceName": "win-sec",
+            "baseUrl": "https://user:supersecret@example.com/org",
+            "targetDir": "repo",
+            "repositories": [
+              { "order": 1, "name": "../escape" },
+              { "order": 2, "name": "bad-url", "url": "--upload-pack=id" },
+              { "order": 3, "name": "bad-branch", "url": "https://tok123@example.com/a.git", "branch": "--evil" }
+            ]
+          }
+          '@ | Set-Content -Path $tmpCfg -Encoding UTF8
+          $out = powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap-workspace.ps1 -ConfigPath $tmpCfg -CheckConfig 2>&1 | Out-String
+          $code = $LASTEXITCODE
+          Remove-Item $tmpCfg -ErrorAction SilentlyContinue
+          if ($code -eq 0) { Write-Error "Expected failure on evil config"; exit 1 }
+          if ($out -match "supersecret|tok123") { Write-Error "Credential leaked in output"; exit 1 }
 
   adr-governance:
     name: ADR Architecture Review (ai-adr-reviewer)

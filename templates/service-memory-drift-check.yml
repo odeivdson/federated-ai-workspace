@@ -35,9 +35,11 @@ jobs:
           echo "$CHANGED"
 
           # Adjust path regexes to match your service's stack
+          EXCLUDE_REGEX='(\.test\.|\.spec\.|eslint\.config\.|jest\.config\.|vitest\.config\.|prettier\.config\.|tsconfig.*\.json$)'
           ARCH_REGEX='(controller|route|endpoint|consumer|producer|handler|worker|outbox|migration|schema|contract|proto|avsc|kafka|rabbitmq|sqs|sns|appsettings|config)'
 
-          if echo "$CHANGED" | grep -Eiq "$ARCH_REGEX"; then
+          FILTERED=$(echo "$CHANGED" | grep -Eiv "$EXCLUDE_REGEX" || true)
+          if echo "$FILTERED" | grep -Eiq "$ARCH_REGEX"; then
             if ! echo "$CHANGED" | grep -Eq '^(docs|\.ai)/service-memory\.md$'; then
               echo "drift=true" >> "$GITHUB_OUTPUT"
               exit 0
