@@ -81,6 +81,7 @@ if [[ -z "$CONFIG_PATH" ]]; then
     CONFIG_PATH="${ROOT_DIR}/repos.local.json"
   else
     CONFIG_PATH="${ROOT_DIR}/repos.example.json"
+    echo -e "${YELLOW}WARN: repos.local.json not found; falling back to repos.example.json.${NC}" >&2
   fi
 elif [[ "$CONFIG_PATH" != /* ]]; then
   CONFIG_PATH="${ROOT_DIR}/${CONFIG_PATH}"
@@ -104,29 +105,52 @@ CYAN='\033[0;36m'
 GRAY='\033[0;90m'
 NC='\033[0m'
 
+redact_url() {
+  local s="$1"
+  echo "$s" | sed -E 's#://[^/@[:space:]]+@#://***@#g'
+}
+
+is_safe_repo_name() {
+  local name="$1"
+  [[ -n "$name" && "$name" != "." && "$name" != ".." && "$name" =~ ^[A-Za-z0-9._-]+$ ]]
+}
+
+is_safe_repo_url() {
+  local url="$1"
+  [[ -n "$url" && "$url" != -* && "$url" =~ ^(https?://|ssh://|file://|git@) ]]
+}
+
+is_safe_branch_name() {
+  local br="$1"
+  [[ -z "$br" ]] && return 0
+  [[ "$br" == -* ]] && return 1
+  git check-ref-format --branch "$br" >/dev/null 2>&1
+}
+
 read_config() {
   if command -v node >/dev/null 2>&1; then
     eval "$(node -e '
       const fs = require("node:fs");
       const cfg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
+      const clean = (s) => String(s ?? "").replace(/[\r\n\t]/g, "");
       const q = (s) => "'"'"'" + String(s ?? "").replace(/'\''/g, "'\''\"'\''\"'\''") + "'"'"'";
       const lines = (cfg.repositories || [])
         .slice()
         .sort((a, b) => (a.order || 0) - (b.order || 0))
         .filter((r) => r && r.name)
-        .map((r) => `${r.name}\t${r.url || ""}\t${r.branch || ""}`);
-      console.log(`WORKSPACE_NAME=${q(cfg.workspaceName || "federated-ai-workspace")}`);
-      console.log(`CFG_BASE_URL=${q(cfg.baseUrl || "")}`);
-      console.log(`CFG_TARGET_DIR=${q(cfg.targetDir || "repo")}`);
-      console.log(`URL_SUFFIX=${q(cfg.urlSuffix || "")}`);
+        .map((r) => `${clean(r.name)}\t${clean(r.url)}\t${clean(r.branch)}`);
+      console.log(`WORKSPACE_NAME=${q(clean(cfg.workspaceName || "federated-ai-workspace"))}`);
+      console.log(`CFG_BASE_URL=${q(clean(cfg.baseUrl || ""))}`);
+      console.log(`CFG_TARGET_DIR=${q(clean(cfg.targetDir || "repo"))}`);
+      console.log(`URL_SUFFIX=${q(clean(cfg.urlSuffix || ""))}`);
       console.log(`REPO_LINES=${q(lines.join("\n"))}`);
     ' "$CONFIG_PATH")"
   elif command -v jq >/dev/null 2>&1; then
-    WORKSPACE_NAME=$(jq -r '.workspaceName // "federated-ai-workspace"' "$CONFIG_PATH")
-    CFG_BASE_URL=$(jq -r '.baseUrl // ""' "$CONFIG_PATH")
-    CFG_TARGET_DIR=$(jq -r '.targetDir // "repo"' "$CONFIG_PATH")
-    URL_SUFFIX=$(jq -r '.urlSuffix // ""' "$CONFIG_PATH")
-    REPO_LINES=$(jq -r '.repositories | sort_by(.order) | .[] | "\(.name // "")\t\(.url // "")\t\(.branch // "")"' "$CONFIG_PATH")
+    WORKSPACE_NAME=$(jq -r '(.workspaceName // "federated-ai-workspace") | gsub("[\r\n\t]"; "")' "$CONFIG_PATH")
+    CFG_BASE_URL=$(jq -r '(.baseUrl // "") | gsub("[\r\n\t]"; "")' "$CONFIG_PATH")
+    CFG_TARGET_DIR=$(jq -r '(.targetDir // "repo") | gsub("[\r\n\t]"; "")' "$CONFIG_PATH")
+    URL_SUFFIX=$(jq -r '(.urlSuffix // "") | gsub("[\r\n\t]"; "")' "$CONFIG_PATH")
+    REPO_LINES=$(jq -r '.repositories | sort_by(.order) | .[] | "\((.name // "") | gsub("[\r\n\t]"; ""))\t\((.url // "") | gsub("[\r\n\t]"; ""))\t\((.branch // "") | gsub("[\r\n\t]"; ""))"' "$CONFIG_PATH")
   else
     echo "ERROR: Either 'node' or 'jq' is required to parse $CONFIG_PATH." >&2
     exit 1
@@ -182,6 +206,10 @@ if [[ $STATUS_MODE -eq 1 ]]; then
   while IFS=$'\t' read -r name _url _branch; do
     [[ -z "$name" ]] && continue
     is_selected "$name" || continue
+    if ! is_safe_repo_name "$name"; then
+      printf "${RED}%-24s %-22s %-16s %s${NC}\n" "$name" "-" "-" "invalid repo name"
+      continue
+    fi
     repo_dir="${TARGET_PATH}/${name}"
 
     if [[ ! -d "$repo_dir" ]]; then
@@ -230,7 +258,7 @@ ERRORS=0
 echo ""
 echo -e "${CYAN}=== Federated AI Workspace Bootstrap (${WORKSPACE_NAME}) ===${NC}"
 echo "Config    : $CONFIG_PATH"
-echo "Base URL  : $EFFECTIVE_BASE_URL"
+echo "Base URL  : $(redact_url "$EFFECTIVE_BASE_URL")"
 echo "Target    : $TARGET_PATH"
 if [[ -n "$BRANCH" ]]; then
   echo "Branch    : $BRANCH"
@@ -250,10 +278,25 @@ while IFS=$'\t' read -r name repo_url_override repo_branch_override; do
   fi
 
   effective_repo_branch="${BRANCH:-$repo_branch_override}"
+  if ! is_safe_repo_name "$name"; then
+    ERRORS=$((ERRORS + 1))
+    echo -e "${RED}[ERROR] Invalid repository name '${name}' (path traversal or unsupported characters).${NC}"
+    continue
+  fi
+  if ! is_safe_repo_url "$repo_url"; then
+    ERRORS=$((ERRORS + 1))
+    echo -e "${RED}[ERROR] Invalid repository URL scheme for '${name}': $(redact_url "$repo_url")${NC}"
+    continue
+  fi
+  if ! is_safe_branch_name "$effective_repo_branch"; then
+    ERRORS=$((ERRORS + 1))
+    echo -e "${RED}[ERROR] Invalid branch name '${effective_repo_branch}' for '${name}'.${NC}"
+    continue
+  fi
   repo_dir="${TARGET_PATH}/${name}"
 
   if [[ ! -d "$repo_dir" ]]; then
-    echo -e "${YELLOW}[CLONE] ${name} <- ${repo_url}${NC}"
+    echo -e "${YELLOW}[CLONE] ${name} <- $(redact_url "$repo_url")${NC}"
     clone_args=(clone)
     if [[ $SHALLOW -eq 1 ]]; then
       clone_args+=(--depth 1)
@@ -261,7 +304,7 @@ while IFS=$'\t' read -r name repo_url_override repo_branch_override; do
     if [[ -n "$effective_repo_branch" ]]; then
       clone_args+=(--branch "$effective_repo_branch")
     fi
-    clone_args+=("$repo_url" "$repo_dir")
+    clone_args+=(-- "$repo_url" "$repo_dir")
     if git "${clone_args[@]}"; then
       CLONED=$((CLONED + 1))
       echo -e "  ${GREEN}OK: Cloned ${name}${NC}"
@@ -276,15 +319,15 @@ while IFS=$'\t' read -r name repo_url_override repo_branch_override; do
     continue
   fi
 
-  if [[ $INIT_AGENTS -eq 1 && -f "$TEMPLATE_AGENTS" && ! -f "${repo_dir}/AGENTS.md" ]]; then
-    cp "$TEMPLATE_AGENTS" "${repo_dir}/AGENTS.md"
-    echo -e "  ${CYAN}INIT: Copied service AGENTS.md to ${name}${NC}"
-  fi
-
   if [[ ! -d "${repo_dir}/.git" ]]; then
     SKIPPED=$((SKIPPED + 1))
     echo -e "${YELLOW}[SKIP] ${name} exists but is not a git repository.${NC}"
     continue
+  fi
+
+  if [[ $INIT_AGENTS -eq 1 && -f "$TEMPLATE_AGENTS" && ! -f "${repo_dir}/AGENTS.md" ]]; then
+    cp "$TEMPLATE_AGENTS" "${repo_dir}/AGENTS.md"
+    echo -e "  ${CYAN}INIT: Copied service AGENTS.md to ${name}${NC}"
   fi
 
   if [[ -n "$(git -C "$repo_dir" status --porcelain)" ]]; then
@@ -301,7 +344,7 @@ while IFS=$'\t' read -r name repo_url_override repo_branch_override; do
   fi
 
   if [[ -n "$effective_repo_branch" ]]; then
-    if ! git -C "$repo_dir" checkout "$effective_repo_branch"; then
+    if ! git -C "$repo_dir" checkout "$effective_repo_branch" --; then
       ERRORS=$((ERRORS + 1))
       echo -e "  ${RED}ERROR: git checkout ${effective_repo_branch} failed for ${name}${NC}"
       continue
@@ -317,37 +360,50 @@ while IFS=$'\t' read -r name repo_url_override repo_branch_override; do
   fi
 done <<< "$REPO_LINES"
 
-# Generate workspace.code-workspace
+# Generate workspace.code-workspace safely with JSON escaping
 WORKSPACE_FILE="${ROOT_DIR}/workspace.code-workspace"
-{
-  echo "{"
-  echo "  \"folders\": ["
-  echo "    {"
-  echo "      \"name\": \"${WORKSPACE_NAME} (Architecture Brain)\","
-  echo "      \"path\": \".\""
-  echo "    }"
-  while IFS=$'\t' read -r name _url _branch; do
-    [[ -z "$name" ]] && continue
-    if [[ -d "${TARGET_PATH}/${name}" ]]; then
-      if [[ "$EFFECTIVE_TARGET_DIR" = /* ]]; then
-        folder_path="${TARGET_PATH}/${name}"
-      else
-        folder_path="${EFFECTIVE_TARGET_DIR%/}/${name}"
-      fi
-      echo "    ,{"
-      echo "      \"name\": \"${name}\","
-      echo "      \"path\": \"${folder_path}\""
-      echo "    }"
-    fi
-  done <<< "$REPO_LINES"
-  echo "  ],"
-  echo "  \"settings\": {"
-  echo "    \"files.exclude\": {"
-  echo "      \"**/.git\": true"
-  echo "    }"
-  echo "  }"
-  echo "}"
-} > "$WORKSPACE_FILE"
+if command -v node >/dev/null 2>&1; then
+  node -e '
+    const fs = require("node:fs");
+    const [wsName, targetDir, targetPath, repoLines, outFile] = process.argv.slice(1);
+    const isAbs = targetDir.startsWith("/");
+    const folders = [{ name: `${wsName} (Architecture Brain)`, path: "." }];
+    for (const line of repoLines.split("\n")) {
+      if (!line) continue;
+      const name = line.split("\t")[0];
+      if (!name || name === "." || name === ".." || !/^[A-Za-z0-9._-]+$/.test(name)) continue;
+      const fullPath = `${targetPath}/${name}`;
+      if (fs.existsSync(fullPath) && fs.statSync(fullPath).isDirectory()) {
+        folders.push({
+          name,
+          path: isAbs ? fullPath : `${targetDir.replace(/\/+$/, "")}/${name}`,
+        });
+      }
+    }
+    const obj = { folders, settings: { "files.exclude": { "**/.git": true } } };
+    fs.writeFileSync(outFile, JSON.stringify(obj, null, 2) + "\n", "utf8");
+  ' "$WORKSPACE_NAME" "$EFFECTIVE_TARGET_DIR" "$TARGET_PATH" "$REPO_LINES" "$WORKSPACE_FILE"
+else
+  jq -n \
+    --arg ws "$WORKSPACE_NAME" \
+    --arg td "$EFFECTIVE_TARGET_DIR" \
+    --arg tp "$TARGET_PATH" \
+    --argjson repos "$(
+      while IFS=$'\t' read -r name _url _branch; do
+        is_safe_repo_name "$name" || continue
+        if [[ -d "${TARGET_PATH}/${name}" ]]; then
+          if [[ "$EFFECTIVE_TARGET_DIR" = /* ]]; then
+            folder_path="${TARGET_PATH}/${name}"
+          else
+            folder_path="${EFFECTIVE_TARGET_DIR%/}/${name}"
+          fi
+          jq -n --arg n "$name" --arg p "$folder_path" '{name: $n, path: $p}'
+        fi
+      done <<< "$REPO_LINES" | jq -s '.'
+    )" \
+    '{folders: ([{name: ($ws + " (Architecture Brain)"), path: "."}] + $repos), settings: {"files.exclude": {"**/.git": true}}}' \
+    > "$WORKSPACE_FILE"
+fi
 
 echo ""
 echo -e "${CYAN}=== Bootstrap Summary ===${NC}"

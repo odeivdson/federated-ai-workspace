@@ -30,6 +30,7 @@ if ([string]::IsNullOrWhiteSpace($ConfigPath)) {
         $ConfigPath = $LocalCfg
     } else {
         $ConfigPath = $ExampleCfg
+        Write-Host "WARN: repos.local.json not found; falling back to repos.example.json." -ForegroundColor DarkYellow
     }
 } elseif (-not [System.IO.Path]::IsPathRooted($ConfigPath)) {
     $ConfigPath = Join-Path $RootDir $ConfigPath
@@ -58,6 +59,50 @@ function Invoke-Git {
     } finally {
         $ErrorActionPreference = $prevPref
     }
+}
+
+function Hide-UrlCredentials {
+    param([string]$Text)
+    if ([string]::IsNullOrEmpty($Text)) { return $Text }
+    return ($Text -replace '://[^/@\s]+@', '://***@')
+}
+
+function Test-SafeRepoName {
+    param([string]$Name)
+    if ([string]::IsNullOrWhiteSpace($Name)) { return $false }
+    if ($Name -eq "." -or $Name -eq "..") { return $false }
+    return ($Name -match '^[A-Za-z0-9._-]+$')
+}
+
+function Test-SafeRepoUrl {
+    param([string]$Url)
+    if ([string]::IsNullOrWhiteSpace($Url)) { return $false }
+    if ($Url.StartsWith("-")) { return $false }
+    return ($Url -match '^(https?://|ssh://|file://|git@)')
+}
+
+function Test-SafeBranchName {
+    param([string]$BranchName)
+    if ([string]::IsNullOrWhiteSpace($BranchName)) { return $true }
+    if ($BranchName.StartsWith("-")) { return $false }
+    $chk = Invoke-Git -GitArgs @("check-ref-format", "--branch", $BranchName)
+    return ($chk.ExitCode -eq 0)
+}
+
+function Get-SafeRepoPath {
+    param(
+        [string]$BaseDir,
+        [string]$Name
+    )
+    if (-not (Test-SafeRepoName $Name)) {
+        return $null
+    }
+    $resolvedBase = [System.IO.Path]::GetFullPath($BaseDir).TrimEnd('\', '/') + [System.IO.Path]::DirectorySeparatorChar
+    $candidate = [System.IO.Path]::GetFullPath((Join-Path $BaseDir $Name))
+    if (-not $candidate.StartsWith($resolvedBase, [System.StringComparison]::OrdinalIgnoreCase)) {
+        return $null
+    }
+    return $candidate
 }
 
 $Config = Get-Content -Path $ConfigPath -Raw -Encoding UTF8 | ConvertFrom-Json
@@ -108,7 +153,11 @@ if ($Status) {
     foreach ($repo in $Repos) {
         $name = [string]$repo.name
         if ([string]::IsNullOrWhiteSpace($name)) { continue }
-        $repoDir = Join-Path $TargetPath $name
+        $repoDir = Get-SafeRepoPath -BaseDir $TargetPath -Name $name
+        if ($null -eq $repoDir) {
+            Write-Host ("{0,-24} {1,-22} {2,-16} {3}" -f $name, "-", "-", "invalid repo name") -ForegroundColor Red
+            continue
+        }
 
         if (-not (Test-Path $repoDir)) {
             Write-Host ("{0,-24} {1,-22} {2,-16} {3}" -f $name, "-", "-", "not cloned") -ForegroundColor DarkGray
@@ -149,7 +198,7 @@ $Errors = 0
 Write-Host ""
 Write-Host "=== Federated AI Workspace Bootstrap ($WorkspaceName) ===" -ForegroundColor Cyan
 Write-Host "Config    : $ConfigPath"
-Write-Host "Base URL  : $EffectiveBaseUrl"
+Write-Host "Base URL  : $(Hide-UrlCredentials $EffectiveBaseUrl)"
 Write-Host "Target    : $TargetPath"
 if (-not [string]::IsNullOrWhiteSpace($Branch)) {
     Write-Host "Branch    : $Branch"
@@ -177,10 +226,27 @@ foreach ($repo in $Repos) {
         ""
     }
 
-    $repoDir = Join-Path $TargetPath $name
+    $repoDir = Get-SafeRepoPath -BaseDir $TargetPath -Name $name
+    if ($null -eq $repoDir) {
+        $Errors++
+        Write-Host "[ERROR] Invalid repository name '$name' (path traversal or unsupported characters)." -ForegroundColor Red
+        continue
+    }
+
+    if (-not (Test-SafeRepoUrl $repoUrl)) {
+        $Errors++
+        Write-Host "[ERROR] Invalid repository URL scheme for '$name': $(Hide-UrlCredentials $repoUrl)" -ForegroundColor Red
+        continue
+    }
+
+    if (-not (Test-SafeBranchName $effectiveRepoBranch)) {
+        $Errors++
+        Write-Host "[ERROR] Invalid branch name '$effectiveRepoBranch' for '$name'." -ForegroundColor Red
+        continue
+    }
 
     if (-not (Test-Path $repoDir)) {
-        Write-Host "[CLONE] $name <- $repoUrl" -ForegroundColor Yellow
+        Write-Host "[CLONE] $name <- $(Hide-UrlCredentials $repoUrl)" -ForegroundColor Yellow
         $gitArgs = @("clone")
         if ($Shallow) {
             $gitArgs += @("--depth", "1")
@@ -188,7 +254,7 @@ foreach ($repo in $Repos) {
         if (-not [string]::IsNullOrWhiteSpace($effectiveRepoBranch)) {
             $gitArgs += @("--branch", $effectiveRepoBranch)
         }
-        $gitArgs += @($repoUrl, $repoDir)
+        $gitArgs += @("--", $repoUrl, $repoDir)
         $res = Invoke-Git -GitArgs $gitArgs
         if ($res.ExitCode -eq 0) {
             $Cloned++
@@ -202,8 +268,14 @@ foreach ($repo in $Repos) {
             }
         } else {
             $Errors++
-            Write-Host "  ERROR: Failed to clone $name (exit $($res.ExitCode)): $($res.Output)" -ForegroundColor Red
+            Write-Host "  ERROR: Failed to clone $name (exit $($res.ExitCode)): $(Hide-UrlCredentials $res.Output)" -ForegroundColor Red
         }
+        continue
+    }
+
+    if (-not (Test-Path (Join-Path $repoDir ".git"))) {
+        $Skipped++
+        Write-Host "[SKIP] $name exists but is not a git repository." -ForegroundColor DarkYellow
         continue
     }
 
@@ -213,12 +285,6 @@ foreach ($repo in $Repos) {
             Copy-Item -Path $TemplateAgents -Destination $svcAgents
             Write-Host "  INIT: Copied service AGENTS.md to $name" -ForegroundColor DarkCyan
         }
-    }
-
-    if (-not (Test-Path (Join-Path $repoDir ".git"))) {
-        $Skipped++
-        Write-Host "[SKIP] $name exists but is not a git repository." -ForegroundColor DarkYellow
-        continue
     }
 
     $statusRes = Invoke-Git -GitArgs @("-C", $repoDir, "status", "--porcelain")
@@ -243,7 +309,7 @@ foreach ($repo in $Repos) {
     }
 
     if (-not [string]::IsNullOrWhiteSpace($effectiveRepoBranch)) {
-        $coRes = Invoke-Git -GitArgs @("-C", $repoDir, "checkout", $effectiveRepoBranch)
+        $coRes = Invoke-Git -GitArgs @("-C", $repoDir, "checkout", $effectiveRepoBranch, "--")
         if ($coRes.ExitCode -ne 0) {
             $Errors++
             Write-Host "  ERROR: git checkout $effectiveRepoBranch failed for $name" -ForegroundColor Red
@@ -271,8 +337,8 @@ $Folders = @(
 
 foreach ($repo in $AllRepos) {
     $name = [string]$repo.name
-    $repoDir = Join-Path $TargetPath $name
-    if (Test-Path $repoDir) {
+    $repoDir = Get-SafeRepoPath -BaseDir $TargetPath -Name $name
+    if ($null -ne $repoDir -and (Test-Path $repoDir)) {
         $relPath = if ([System.IO.Path]::IsPathRooted($EffectiveTargetDir)) {
             $repoDir
         } else {
