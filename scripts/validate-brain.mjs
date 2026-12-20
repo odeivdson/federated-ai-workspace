@@ -180,6 +180,16 @@ function checkSheetFinopsAndFreshness(sheetPath, text, warnings) {
   }
 }
 
+function isSafeRepoName(name) {
+  return (
+    typeof name === "string" &&
+    name.length > 0 &&
+    name !== "." &&
+    name !== ".." &&
+    /^[A-Za-z0-9._-]+$/.test(name)
+  );
+}
+
 function validateReposExample(errors) {
   const cfgPath = path.join(ROOT, "repos.example.json");
   if (!fs.existsSync(cfgPath)) {
@@ -205,6 +215,11 @@ function validateReposExample(errors) {
     if (!repo || typeof repo.name !== "string" || !repo.name) {
       errors.push(`repos.example.json repositories[${idx}] is missing 'name'`);
       return;
+    }
+    if (!isSafeRepoName(repo.name)) {
+      errors.push(
+        `repos.example.json repositories[${idx}] has unsafe repository name '${repo.name}'`
+      );
     }
     if (seen.has(repo.name)) {
       errors.push(`repos.example.json contains duplicate repository name: ${repo.name}`);
@@ -251,8 +266,67 @@ function validateServiceSheets(knownTopics, errors, warnings) {
 }
 
 function compareSchemaObjects(oldObj, newObj, jsonPath, relFile, errors) {
-  const oldReq = new Set(Array.isArray(oldObj?.required) ? oldObj.required : []);
-  const newReq = Array.isArray(newObj?.required) ? newObj.required : [];
+  if (!oldObj || typeof oldObj !== "object" || !newObj || typeof newObj !== "object") {
+    return;
+  }
+
+  if (oldObj.type && newObj.type && oldObj.type !== newObj.type) {
+    errors.push(
+      `Breaking change in ${relFile} at '${jsonPath}': type changed from '${oldObj.type}' to '${newObj.type}'.`
+    );
+  }
+
+  if (oldObj.const !== undefined && newObj.const !== oldObj.const) {
+    errors.push(
+      `Breaking change in ${relFile} at '${jsonPath}': const changed from ${JSON.stringify(oldObj.const)} to ${JSON.stringify(newObj.const)}.`
+    );
+  }
+
+  if (Array.isArray(oldObj.enum) && Array.isArray(newObj.enum)) {
+    const newEnum = new Set(newObj.enum.map((v) => JSON.stringify(v)));
+    const removed = oldObj.enum.filter((v) => !newEnum.has(JSON.stringify(v)));
+    if (removed.length > 0) {
+      errors.push(
+        `Breaking change in ${relFile} at '${jsonPath}': enum value(s) removed ${JSON.stringify(removed)}.`
+      );
+    }
+  }
+
+  if (oldObj.pattern !== undefined && newObj.pattern !== oldObj.pattern) {
+    errors.push(
+      `Breaking change in ${relFile} at '${jsonPath}': pattern changed from ${JSON.stringify(oldObj.pattern)} to ${JSON.stringify(newObj.pattern)}.`
+    );
+  }
+
+  if (oldObj.additionalProperties !== false && newObj.additionalProperties === false) {
+    errors.push(
+      `Breaking change in ${relFile} at '${jsonPath}': additionalProperties tightened to false.`
+    );
+  }
+
+  if (typeof newObj.minimum === "number" && (typeof oldObj.minimum !== "number" || newObj.minimum > oldObj.minimum)) {
+    errors.push(
+      `Breaking change in ${relFile} at '${jsonPath}': minimum tightened from ${oldObj.minimum ?? "none"} to ${newObj.minimum}.`
+    );
+  }
+  if (typeof newObj.maximum === "number" && (typeof oldObj.maximum !== "number" || newObj.maximum < oldObj.maximum)) {
+    errors.push(
+      `Breaking change in ${relFile} at '${jsonPath}': maximum tightened from ${oldObj.maximum ?? "none"} to ${newObj.maximum}.`
+    );
+  }
+  if (typeof newObj.minLength === "number" && (typeof oldObj.minLength !== "number" || newObj.minLength > oldObj.minLength)) {
+    errors.push(
+      `Breaking change in ${relFile} at '${jsonPath}': minLength tightened from ${oldObj.minLength ?? "none"} to ${newObj.minLength}.`
+    );
+  }
+  if (typeof newObj.maxLength === "number" && (typeof oldObj.maxLength !== "number" || newObj.maxLength < oldObj.maxLength)) {
+    errors.push(
+      `Breaking change in ${relFile} at '${jsonPath}': maxLength tightened from ${oldObj.maxLength ?? "none"} to ${newObj.maxLength}.`
+    );
+  }
+
+  const oldReq = new Set(Array.isArray(oldObj.required) ? oldObj.required : []);
+  const newReq = Array.isArray(newObj.required) ? newObj.required : [];
   const addedReq = newReq.filter((r) => !oldReq.has(r)).sort();
   if (addedReq.length > 0) {
     errors.push(
@@ -262,8 +336,8 @@ function compareSchemaObjects(oldObj, newObj, jsonPath, relFile, errors) {
     );
   }
 
-  const oldProps = oldObj?.properties ?? {};
-  const newProps = newObj?.properties ?? {};
+  const oldProps = oldObj.properties ?? {};
+  const newProps = newObj.properties ?? {};
   for (const [propName, oldProp] of Object.entries(oldProps)) {
     const propPath = `${jsonPath}.${propName}`;
     if (!(propName in newProps)) {
@@ -272,27 +346,56 @@ function compareSchemaObjects(oldObj, newObj, jsonPath, relFile, errors) {
       );
       continue;
     }
-    const newProp = newProps[propName];
-    if (oldProp && typeof oldProp === "object" && newProp && typeof newProp === "object") {
-      if (oldProp.type && newProp.type && oldProp.type !== newProp.type) {
-        errors.push(
-          `Breaking change in ${relFile} at '${propPath}': type changed from '${oldProp.type}' to '${newProp.type}'.`
-        );
-      }
-      if ("properties" in oldProp || "required" in oldProp) {
-        compareSchemaObjects(oldProp, newProp, propPath, relFile, errors);
-      }
+    compareSchemaObjects(oldProp, newProps[propName], propPath, relFile, errors);
+  }
+
+  if (oldObj.items && typeof oldObj.items === "object" && !Array.isArray(oldObj.items)) {
+    if (newObj.items && typeof newObj.items === "object" && !Array.isArray(newObj.items)) {
+      compareSchemaObjects(oldObj.items, newObj.items, `${jsonPath}[]`, relFile, errors);
+    }
+  }
+
+  if (Array.isArray(oldObj.allOf) && Array.isArray(newObj.allOf)) {
+    const count = Math.min(oldObj.allOf.length, newObj.allOf.length);
+    for (let i = 0; i < count; i += 1) {
+      compareSchemaObjects(oldObj.allOf[i], newObj.allOf[i], `${jsonPath}.allOf[${i}]`, relFile, errors);
     }
   }
 }
 
-function checkBreakingContracts(baseRef, schemas, errors) {
+function checkBreakingContracts(baseRef, schemas, errors, repoRoot = ROOT) {
+  if (!baseRef || baseRef.startsWith("-")) {
+    errors.push(`Invalid --base-ref value: '${baseRef}'`);
+    return;
+  }
+
+  const verify = spawnSync(
+    "git",
+    ["-C", repoRoot, "rev-parse", "--verify", "--quiet", `${baseRef}^{commit}`],
+    { encoding: "utf8" }
+  );
+  if (verify.status !== 0) {
+    errors.push(
+      `Invalid or unreachable --base-ref '${baseRef}'. Ensure the git ref exists (fetch history if running in a shallow clone).`
+    );
+    return;
+  }
+
   for (const schemaPath of schemas) {
-    const rel = relPath(schemaPath);
-    const proc = spawnSync("git", ["-C", ROOT, "show", `${baseRef}:${rel}`], {
+    const rel = path.relative(repoRoot, schemaPath).split(path.sep).join("/");
+    const exists = spawnSync("git", ["-C", repoRoot, "cat-file", "-e", `${baseRef}:${rel}`], {
+      encoding: "utf8",
+    });
+    if (exists.status !== 0) {
+      // Schema did not exist in baseRef (newly added schema)
+      continue;
+    }
+
+    const proc = spawnSync("git", ["-C", repoRoot, "show", `${baseRef}:${rel}`], {
       encoding: "utf8",
     });
     if (proc.status !== 0) {
+      errors.push(`Failed to read '${rel}' from '${baseRef}': ${proc.stderr.trim()}`);
       continue;
     }
     try {
@@ -383,21 +486,31 @@ function parseArgs(argv) {
     if (arg === "--strict") {
       strict = true;
     } else if (arg === "--base-ref") {
-      baseRef = argv[i + 1] ?? null;
+      const next = argv[i + 1];
+      if (!next || next.startsWith("-")) {
+        throw new Error("--base-ref requires a valid git ref argument.");
+      }
+      baseRef = next;
       i += 1;
     } else if (arg === "-h" || arg === "--help") {
       console.log("Usage: node scripts/validate-brain.mjs [--strict] [--base-ref <git-ref>]");
       process.exit(0);
     } else {
-      console.error(`Unknown option: ${arg}`);
-      process.exit(1);
+      throw new Error(`Unknown option: ${arg}`);
     }
   }
   return { strict, baseRef };
 }
 
 function main() {
-  const { strict, baseRef } = parseArgs(process.argv.slice(2));
+  let parsed;
+  try {
+    parsed = parseArgs(process.argv.slice(2));
+  } catch (err) {
+    console.error(`ERROR: ${err.message}`);
+    process.exit(1);
+  }
+  const { strict, baseRef } = parsed;
   const errors = [];
   const warnings = [];
 
@@ -436,4 +549,17 @@ function main() {
   );
 }
 
-main();
+export {
+  isSafeRepoName,
+  compareSchemaObjects,
+  checkBreakingContracts,
+  parseArgs,
+  parseContractsTopics,
+  extractServiceTopics,
+};
+
+const isDirectExecution =
+  process.argv[1] && path.resolve(process.argv[1]) === path.resolve(__filename);
+if (isDirectExecution) {
+  main();
+}
