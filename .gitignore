@@ -11,8 +11,13 @@ repos.local.json
 # Secrets & local environment
 .env
 .env.local
+.env.*
+!.env.example
 *.pem
 *.key
+*.pfx
+*.p12
+*.jks
 
 # OS & IDEs
 .DS_Store

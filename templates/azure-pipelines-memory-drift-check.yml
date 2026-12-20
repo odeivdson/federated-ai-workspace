@@ -22,7 +22,11 @@ steps:
   - bash: |
       set -euo pipefail
       TARGET_BRANCH="${SYSTEM_PULLREQUEST_TARGETBRANCH#refs/heads/}"
-      git fetch origin "$TARGET_BRANCH" --depth=1 || git fetch origin "$TARGET_BRANCH"
+      if [[ -z "$TARGET_BRANCH" || "$TARGET_BRANCH" == -* ]]; then
+        echo "##vso[task.logissue type=error]Invalid target branch name: '${TARGET_BRANCH}'"
+        exit 1
+      fi
+      git fetch -- origin "$TARGET_BRANCH" --depth=1 || git fetch -- origin "$TARGET_BRANCH"
       CHANGED=$(git diff --name-only "origin/${TARGET_BRANCH}...HEAD")
       echo "Changed files:"
       echo "$CHANGED"
@@ -30,7 +34,7 @@ steps:
       ARCH_REGEX='(controller|route|endpoint|consumer|producer|handler|worker|outbox|migration|schema|contract|proto|avsc|kafka|rabbitmq|sqs|sns|appsettings|config)'
 
       if echo "$CHANGED" | grep -Eiq "$ARCH_REGEX"; then
-        if ! echo "$CHANGED" | grep -Eq '^docs/service-memory\.md$'; then
+        if ! echo "$CHANGED" | grep -Eq '^(docs|\.ai)/service-memory\.md$'; then
           echo "##vso[task.logissue type=warning]Architectural files changed without updating docs/service-memory.md. Run Prompt 03 (prompts/03-sync-feature-memory.md) in federated-ai-workspace if boundaries, contracts, retries/DLQ, or persistence changed."
         fi
       fi

@@ -20,7 +20,7 @@ jobs:
     name: Check Architectural Memory Sync
     runs-on: ubuntu-latest
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@11d5960a326750d5838078e36cf38b85af677262 # v4
         with:
           fetch-depth: 0
 
@@ -30,7 +30,7 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
           HEAD_SHA: ${{ github.event.pull_request.head.sha }}
         run: |
-          CHANGED=$(git diff --name-only "$BASE_SHA" "$HEAD_SHA")
+          CHANGED=$(git diff --name-only "${BASE_SHA}...${HEAD_SHA}")
           echo "Changed files:"
           echo "$CHANGED"
 
@@ -38,7 +38,7 @@ jobs:
           ARCH_REGEX='(controller|route|endpoint|consumer|producer|handler|worker|outbox|migration|schema|contract|proto|avsc|kafka|rabbitmq|sqs|sns|appsettings|config)'
 
           if echo "$CHANGED" | grep -Eiq "$ARCH_REGEX"; then
-            if ! echo "$CHANGED" | grep -Eq '^docs/service-memory\.md$'; then
+            if ! echo "$CHANGED" | grep -Eq '^(docs|\.ai)/service-memory\.md$'; then
               echo "drift=true" >> "$GITHUB_OUTPUT"
               exit 0
             fi
@@ -47,7 +47,7 @@ jobs:
 
       - name: Comment reminder on PR (non-blocking)
         if: steps.drift.outputs.drift == 'true'
-        uses: actions/github-script@v7
+        uses: actions/github-script@f28e40c7f34bde8b3046d885e986cb6290c5673b # v7
         with:
           script: |
             const marker = '<!-- service-memory-drift-check -->';
