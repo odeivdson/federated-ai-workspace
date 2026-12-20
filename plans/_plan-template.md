@@ -1,6 +1,6 @@
 # Execution Plan: `<Title>`
 
-- **Status:** `Draft` | `Approved` | `In Progress` | `Completed`
+- **Status:** `Draft` | `Approved` | `In Progress` | `Completed` | `Superseded`
 - **Owner:** `<Team / Engineer>`
 - **Date:** `<YYYY-MM-DD>`
 - **Target Services:** `<e.g., repo/svc-01-ingest, repo/svc-07-orchestrator>`
@@ -37,4 +37,4 @@
 
 - [ ] Run `prompts/03-sync-feature-memory.md` in each modified `repo/<svc>` (if boundaries changed).
 - [ ] Update `docs/00-flow-overview.md` and `docs/01-contracts-and-topics.md` (if topology/contracts changed).
-- [ ] Run `node scripts/validate-brain.mjs`.
+- [ ] Run `node scripts/validate-brain.mjs --base-ref origin/main`.

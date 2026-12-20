@@ -26,7 +26,7 @@ flowchart LR
     S5 -. "Stock Unavailable (order.reserved)" .-> S7
     S6 -. "Payment Declined (payment.declined)" .-> S7
     S7 -. "Compensate (Release Reserve)" .-> S5
-    S2 & S3 & S4 & S5 & S6 & S8 & S9 -. "Transient Failure" .-> Retry
+    S2 & S3 & S4 & S5 & S6 & S7 & S8 & S9 -. "Transient Failure" .-> Retry
     Retry -. "Max Retries Exceeded" .-> DLQ
 ```
 

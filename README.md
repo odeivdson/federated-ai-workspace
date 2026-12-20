@@ -25,8 +25,14 @@ This meta-repository acts as the **architectural brain** while cloning each micr
 federated-ai-workspace/               <-- Architectural Brain (this Git repo)
 ├── .ai/
 │   └── workspace.context.yaml.example <-- Optional context for federated-ai-skills
-├── .github/workflows/ci.yml          <-- Validation, E2E bootstrap & ADR governance CI
+├── .githooks/pre-commit              <-- Optional local zero-dependency brain check hook
+├── .github/
+│   ├── CODEOWNERS                    <-- Ownership for contracts, ADRs, and scripts
+│   ├── copilot-instructions.md       <-- GitHub Copilot bridge pointing to AGENTS.md
+│   ├── pull_request_template.md      <-- Standard PR checklist
+│   └── workflows/ci.yml              <-- Validation, E2E bootstrap & ADR governance CI
 ├── AGENTS.md                         <-- Cross-service rules & memory consolidation protocol
+├── CONTRIBUTING.md                   <-- Squad Day-1 guide, prompt cheat sheet & PR rules
 ├── repos.example.json                <-- Provider-agnostic repo list (Azure DevOps / GitHub / GitLab)
 ├── workspace.code-workspace          <-- Auto-generated multi-root IDE workspace (gitignored)
 ├── contracts/                        <-- Machine-readable JSON Schemas (Draft 2020-12)
@@ -114,9 +120,10 @@ chmod +x ./scripts/bootstrap-workspace.sh
 ./scripts/bootstrap-workspace.sh
 ```
 
-> Both scripts clone missing repos, safely `git fetch --all --prune && git pull --ff-only` clean repos, skip repos with uncommitted changes, and generate `workspace.code-workspace`.
+> Both scripts clone missing repos, safely `git fetch --all --prune && git pull --ff-only` clean repos, skip repos with uncommitted changes, fail fast on placeholder `example-org` URLs, and generate `workspace.code-workspace`.
 >
-> **Morning Sync Options:**
+> **Bootstrap Options:**
+> - Validate config before cloning: add `-CheckConfig` (`--check-config`).
 > - Fast onboarding: add `-Shallow` (`--shallow`) for `--depth 1` clones, or `-Only "svc-01-ingest,svc-02-enrich"` (`--only`) to sync specific services.
 > - First-time service setup: add `-InitAgents` (`--init-agents`) to copy `templates/service-AGENTS.md.example` into any service repo missing an `AGENTS.md`.
 > - Per-repo overrides: individual entries in `repos.local.json` may specify optional `"url"` and `"branch"` fields.
@@ -127,24 +134,17 @@ Open `workspace.code-workspace` in your AI-enabled IDE and run:
 1. [`prompts/01-map-single-service.md`](prompts/01-map-single-service.md) for each service.
 2. [`prompts/02-consolidate-e2e-flow.md`](prompts/02-consolidate-e2e-flow.md) to synchronize the E2E flow and contract matrix.
 
-### 4. Daily Developer Workflow (Self-Service)
+### 4. Daily Developer Workflow & Prompt Cheat Sheet
 
-Developers have full autonomy to run every step locally without waiting on platform teams:
+See [`CONTRIBUTING.md`](CONTRIBUTING.md) as the single source of truth for:
+- **Day-1 Squad Setup** (including optional `git config core.hooksPath .githooks`)
+- **Prompt Cheat Sheet** (non-linear daily order: `01` → `02` → `05` before coding → `03` after → `04` pre-release)
+- **Contract Evolution, `plans/` hygiene & Pre-PR checks**
 
-1. **Morning Status Check (read-only):** See branch, ahead/behind, and dirty files across all services before pulling:
-   - Windows: `powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap-workspace.ps1 -Status`
-   - Linux/macOS: `./scripts/bootstrap-workspace.sh --status`
-2. **Morning Sync:** Pull clean repos safely (`git pull --ff-only`, skipping dirty ones):
-   - Windows: `powershell -ExecutionPolicy Bypass -File .\scripts\bootstrap-workspace.ps1`
-   - Linux/macOS: `./scripts/bootstrap-workspace.sh`
-3. **Plan Cross-Service Work:** Run [`prompts/05-plan-cross-service-change.md`](prompts/05-plan-cross-service-change.md) to save an incremental plan under `plans/` before editing code.
-4. **Sync Feature Memory & Audit Reliability:**
-   - After implementing a feature: run [`prompts/03-sync-feature-memory.md`](prompts/03-sync-feature-memory.md).
-   - Before production releases or incidents: run [`prompts/04-audit-message-loss-and-duplication.md`](prompts/04-audit-message-loss-and-duplication.md) to catch silent message loss and non-idempotent handlers.
-5. **Pre-PR Self-Check (zero LLM tokens):**
-   ```bash
-   node scripts/validate-brain.mjs --base-ref origin/main
-   ```
+Quick morning commands:
+- **Status (read-only):** `.\scripts\bootstrap-workspace.ps1 -Status` / `./scripts/bootstrap-workspace.sh --status`
+- **Sync clean repos:** `.\scripts\bootstrap-workspace.ps1` / `./scripts/bootstrap-workspace.sh`
+- **Pre-PR check (zero tokens):** `node scripts/validate-brain.mjs --base-ref origin/main`
 
 ### Optional: Compose with `federated-ai-skills`
 
@@ -161,7 +161,7 @@ cp .ai/workspace.context.yaml.example .ai/workspace.context.yaml
   ```bash
   node scripts/validate-brain.mjs --strict
   ```
-- **Formal event schemas:** Machine-readable JSON Schemas live in [`contracts/`](contracts/README.md). Use `--base-ref origin/main` in `scripts/validate-brain.mjs` to catch breaking schema changes before opening a PR (and run `node --test scripts/validate-brain.test.mjs` to verify the validator itself).
+- **Formal event schemas:** Machine-readable JSON Schemas live in [`contracts/`](contracts/README.md). Use `--base-ref origin/main` in `scripts/validate-brain.mjs` to catch breaking schema changes or deletions before opening a PR, `--config repos.local.json` to validate your local config, and `node --test scripts/validate-brain.test.mjs` to verify the validator itself.
 - **Execution plans:** Store cross-service or feature execution plans in [`plans/`](plans/README.md) using [`plans/_plan-template.md`](plans/_plan-template.md).
 - **Prevent drift in service PRs:** Copy [`templates/service-memory-drift-check.yml`](templates/service-memory-drift-check.yml) (GitHub Actions) or [`templates/azure-pipelines-memory-drift-check.yml`](templates/azure-pipelines-memory-drift-check.yml) (Azure DevOps) into each microservice repository.
 
