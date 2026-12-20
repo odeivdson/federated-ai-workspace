@@ -12,6 +12,7 @@ ONLY=""
 SHALLOW=0
 INIT_AGENTS=0
 STATUS_MODE=0
+CHECK_CONFIG=0
 
 usage() {
   cat <<EOF
@@ -26,6 +27,7 @@ Options:
   --shallow             Use --depth 1 when cloning missing repositories
   --init-agents         Copy templates/service-AGENTS.md.example to repo/<svc>/AGENTS.md if missing
   --status              Print consolidated branch/sync/dirty status without modifying files
+  --check-config        Validate config JSON, repo names, URL schemes, and branch names without cloning
   -h, --help            Show this help message
 EOF
 }
@@ -64,6 +66,10 @@ while [[ $# -gt 0 ]]; do
       STATUS_MODE=1
       shift
       ;;
+    --check-config)
+      CHECK_CONFIG=1
+      shift
+      ;;
     -h|--help)
       usage
       exit 0
@@ -75,6 +81,14 @@ while [[ $# -gt 0 ]]; do
       ;;
   esac
 done
+
+# Colors
+RED='\033[0;31m'
+GREEN='\033[0;32m'
+YELLOW='\033[1;33m'
+CYAN='\033[0;36m'
+GRAY='\033[0;90m'
+NC='\033[0m'
 
 if [[ -z "$CONFIG_PATH" ]]; then
   if [[ -f "${ROOT_DIR}/repos.local.json" ]]; then
@@ -96,14 +110,6 @@ if ! command -v git >/dev/null 2>&1; then
   echo "ERROR: 'git' is required but was not found in PATH." >&2
   exit 1
 fi
-
-# Colors
-RED='\033[0;31m'
-GREEN='\033[0;32m'
-YELLOW='\033[1;33m'
-CYAN='\033[0;36m'
-GRAY='\033[0;90m'
-NC='\033[0m'
 
 redact_url() {
   local s="$1"
@@ -129,22 +135,32 @@ is_safe_branch_name() {
 
 read_config() {
   if command -v node >/dev/null 2>&1; then
-    eval "$(node -e '
+    local fields=()
+    while IFS= read -r -d '' val; do
+      fields+=("$val")
+    done < <(node -e '
       const fs = require("node:fs");
       const cfg = JSON.parse(fs.readFileSync(process.argv[1], "utf8"));
-      const clean = (s) => String(s ?? "").replace(/[\r\n\t]/g, "");
-      const q = (s) => "'"'"'" + String(s ?? "").replace(/'\''/g, "'\''\"'\''\"'\''") + "'"'"'";
+      const clean = (s) => String(s ?? "").replace(/[\r\n\t\0]/g, "");
       const lines = (cfg.repositories || [])
         .slice()
         .sort((a, b) => (a.order || 0) - (b.order || 0))
         .filter((r) => r && r.name)
         .map((r) => `${clean(r.name)}\t${clean(r.url)}\t${clean(r.branch)}`);
-      console.log(`WORKSPACE_NAME=${q(clean(cfg.workspaceName || "federated-ai-workspace"))}`);
-      console.log(`CFG_BASE_URL=${q(clean(cfg.baseUrl || ""))}`);
-      console.log(`CFG_TARGET_DIR=${q(clean(cfg.targetDir || "repo"))}`);
-      console.log(`URL_SUFFIX=${q(clean(cfg.urlSuffix || ""))}`);
-      console.log(`REPO_LINES=${q(lines.join("\n"))}`);
-    ' "$CONFIG_PATH")"
+      const out = [
+        clean(cfg.workspaceName || "federated-ai-workspace"),
+        clean(cfg.baseUrl || ""),
+        clean(cfg.targetDir || "repo"),
+        clean(cfg.urlSuffix || ""),
+        lines.join("\n"),
+      ];
+      process.stdout.write(out.join("\0") + "\0");
+    ' "$CONFIG_PATH")
+    WORKSPACE_NAME="${fields[0]:-federated-ai-workspace}"
+    CFG_BASE_URL="${fields[1]:-}"
+    CFG_TARGET_DIR="${fields[2]:-repo}"
+    URL_SUFFIX="${fields[3]:-}"
+    REPO_LINES="${fields[4]:-}"
   elif command -v jq >/dev/null 2>&1; then
     WORKSPACE_NAME=$(jq -r '(.workspaceName // "federated-ai-workspace") | gsub("[\r\n\t]"; "")' "$CONFIG_PATH")
     CFG_BASE_URL=$(jq -r '(.baseUrl // "") | gsub("[\r\n\t]"; "")' "$CONFIG_PATH")
@@ -187,9 +203,61 @@ while IFS=$'\t' read -r name repo_url_override _repo_branch; do
   fi
 done <<< "$REPO_LINES"
 
-if [[ $STATUS_MODE -eq 0 && $NEEDS_BASE_URL -eq 1 && -z "$EFFECTIVE_BASE_URL" ]]; then
+if [[ $STATUS_MODE -eq 0 && $CHECK_CONFIG -eq 0 && $NEEDS_BASE_URL -eq 1 && -z "$EFFECTIVE_BASE_URL" ]]; then
   echo "ERROR: baseUrl must be set in config or via --base-url when a repository has no explicit 'url'." >&2
   exit 1
+fi
+
+if [[ $CHECK_CONFIG -eq 1 ]]; then
+  cfg_errors=0
+  repo_count=0
+  seen_names="|"
+  echo ""
+  echo -e "${CYAN}=== Federated Workspace Config Check (${WORKSPACE_NAME}) ===${NC}"
+  echo "Config    : $CONFIG_PATH"
+  echo "Base URL  : $(redact_url "$EFFECTIVE_BASE_URL")"
+  while IFS=$'\t' read -r name repo_url_override repo_branch_override; do
+    [[ -z "$name" ]] && continue
+    is_selected "$name" || continue
+    repo_count=$((repo_count + 1))
+    if ! is_safe_repo_name "$name"; then
+      cfg_errors=$((cfg_errors + 1))
+      echo -e "  ${RED}[ERROR] Invalid repo name: '${name}'${NC}"
+      continue
+    fi
+    if [[ "$seen_names" == *"|${name}|"* ]]; then
+      cfg_errors=$((cfg_errors + 1))
+      echo -e "  ${RED}[ERROR] Duplicate repo name: '${name}'${NC}"
+    fi
+    seen_names="${seen_names}${name}|"
+
+    if [[ -n "$repo_url_override" ]]; then
+      check_url="$repo_url_override"
+    elif [[ "$EFFECTIVE_BASE_URL" == *: ]]; then
+      check_url="${EFFECTIVE_BASE_URL}${name}${URL_SUFFIX}"
+    elif [[ -n "$EFFECTIVE_BASE_URL" ]]; then
+      check_url="${EFFECTIVE_BASE_URL%/}/${name}${URL_SUFFIX}"
+    else
+      check_url=""
+    fi
+    if ! is_safe_repo_url "$check_url"; then
+      cfg_errors=$((cfg_errors + 1))
+      echo -e "  ${RED}[ERROR] Invalid URL for '${name}': $(redact_url "$check_url")${NC}"
+    fi
+
+    check_branch="${BRANCH:-$repo_branch_override}"
+    if ! is_safe_branch_name "$check_branch"; then
+      cfg_errors=$((cfg_errors + 1))
+      echo -e "  ${RED}[ERROR] Invalid branch '${check_branch}' for '${name}'${NC}"
+    fi
+  done <<< "$REPO_LINES"
+  echo "Repos     : $repo_count"
+  if [[ $cfg_errors -gt 0 ]]; then
+    echo -e "${RED}FAIL: Config check failed with ${cfg_errors} error(s).${NC}"
+    exit 1
+  fi
+  echo -e "${GREEN}OK: Config is valid and safe for bootstrap.${NC}"
+  exit 0
 fi
 
 if [[ "$EFFECTIVE_TARGET_DIR" = /* ]]; then

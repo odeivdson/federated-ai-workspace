@@ -15,7 +15,8 @@ param(
     [string]$Only = "",
     [switch]$Shallow,
     [switch]$InitAgents,
-    [switch]$Status
+    [switch]$Status,
+    [switch]$CheckConfig
 )
 
 $ErrorActionPreference = "Stop"
@@ -126,7 +127,7 @@ if (-not [string]::IsNullOrWhiteSpace($Only)) {
 }
 
 $NeedsBaseUrl = @($Repos | Where-Object { [string]::IsNullOrWhiteSpace([string]$_.url) }).Count -gt 0
-if (-not $Status -and $NeedsBaseUrl -and [string]::IsNullOrWhiteSpace($EffectiveBaseUrl)) {
+if (-not $Status -and -not $CheckConfig -and $NeedsBaseUrl -and [string]::IsNullOrWhiteSpace($EffectiveBaseUrl)) {
     Write-Host "ERROR: baseUrl must be set in config or via -BaseUrl when a repository has no explicit 'url'." -ForegroundColor Red
     exit 1
 }
@@ -137,6 +138,53 @@ $TargetPath = if ([System.IO.Path]::IsPathRooted($EffectiveTargetDir)) {
     $EffectiveTargetDir
 } else {
     Join-Path $RootDir $EffectiveTargetDir
+}
+
+if ($CheckConfig) {
+    $cfgErrors = 0
+    Write-Host ""
+    Write-Host "=== Federated Workspace Config Check ($WorkspaceName) ===" -ForegroundColor Cyan
+    Write-Host "Config    : $ConfigPath"
+    Write-Host "Base URL  : $(Hide-UrlCredentials $EffectiveBaseUrl)"
+    Write-Host "Repos     : $($Repos.Count)"
+    $seenNames = New-Object 'System.Collections.Generic.HashSet[string]'
+    foreach ($repo in $Repos) {
+        $name = [string]$repo.name
+        if (-not (Test-SafeRepoName $name)) {
+            $cfgErrors++
+            Write-Host "  [ERROR] Invalid repo name: '$name'" -ForegroundColor Red
+            continue
+        }
+        if (-not $seenNames.Add($name)) {
+            $cfgErrors++
+            Write-Host "  [ERROR] Duplicate repo name: '$name'" -ForegroundColor Red
+        }
+        $repoUrlOverride = [string]$repo.url
+        $repoUrl = if (-not [string]::IsNullOrWhiteSpace($repoUrlOverride)) {
+            $repoUrlOverride
+        } elseif ($EffectiveBaseUrl.EndsWith(":")) {
+            "$EffectiveBaseUrl$name$UrlSuffix"
+        } elseif (-not [string]::IsNullOrWhiteSpace($EffectiveBaseUrl)) {
+            "$($EffectiveBaseUrl.TrimEnd('/'))/$name$UrlSuffix"
+        } else {
+            ""
+        }
+        if (-not (Test-SafeRepoUrl $repoUrl)) {
+            $cfgErrors++
+            Write-Host "  [ERROR] Invalid URL for '$name': $(Hide-UrlCredentials $repoUrl)" -ForegroundColor Red
+        }
+        $br = if (-not [string]::IsNullOrWhiteSpace($Branch)) { $Branch } else { [string]$repo.branch }
+        if (-not (Test-SafeBranchName $br)) {
+            $cfgErrors++
+            Write-Host "  [ERROR] Invalid branch '$br' for '$name'" -ForegroundColor Red
+        }
+    }
+    if ($cfgErrors -gt 0) {
+        Write-Host "FAIL: Config check failed with $cfgErrors error(s)." -ForegroundColor Red
+        exit 1
+    }
+    Write-Host "OK: Config is valid and safe for bootstrap." -ForegroundColor Green
+    exit 0
 }
 
 if (-not (Test-Path $TargetPath)) {
