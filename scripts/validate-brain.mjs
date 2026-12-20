@@ -276,6 +276,12 @@ function compareSchemaObjects(oldObj, newObj, jsonPath, relFile, errors) {
     );
   }
 
+  if (oldObj.$ref !== undefined && newObj.$ref !== oldObj.$ref) {
+    errors.push(
+      `Breaking change in ${relFile} at '${jsonPath}': $ref changed from '${oldObj.$ref}' to '${newObj.$ref ?? "none"}'.`
+    );
+  }
+
   if (oldObj.const !== undefined && newObj.const !== oldObj.const) {
     errors.push(
       `Breaking change in ${relFile} at '${jsonPath}': const changed from ${JSON.stringify(oldObj.const)} to ${JSON.stringify(newObj.const)}.`
@@ -355,8 +361,15 @@ function compareSchemaObjects(oldObj, newObj, jsonPath, relFile, errors) {
     }
   }
 
-  if (Array.isArray(oldObj.allOf) && Array.isArray(newObj.allOf)) {
-    const count = Math.min(oldObj.allOf.length, newObj.allOf.length);
+  if (Array.isArray(oldObj.allOf)) {
+    if (!Array.isArray(newObj.allOf) || newObj.allOf.length < oldObj.allOf.length) {
+      errors.push(
+        `Breaking change in ${relFile} at '${jsonPath}.allOf': subschema constraint(s) removed (was ${oldObj.allOf.length}, now ${Array.isArray(newObj.allOf) ? newObj.allOf.length : 0}).`
+      );
+    }
+    const count = Array.isArray(newObj.allOf)
+      ? Math.min(oldObj.allOf.length, newObj.allOf.length)
+      : 0;
     for (let i = 0; i < count; i += 1) {
       compareSchemaObjects(oldObj.allOf[i], newObj.allOf[i], `${jsonPath}.allOf[${i}]`, relFile, errors);
     }
@@ -556,6 +569,7 @@ export {
   parseArgs,
   parseContractsTopics,
   extractServiceTopics,
+  checkSheetFinopsAndFreshness,
 };
 
 const isDirectExecution =

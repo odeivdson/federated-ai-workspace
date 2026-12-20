@@ -10,6 +10,9 @@ import {
   compareSchemaObjects,
   checkBreakingContracts,
   parseArgs,
+  parseContractsTopics,
+  extractServiceTopics,
+  checkSheetFinopsAndFreshness,
 } from "./validate-brain.mjs";
 
 test("isSafeRepoName rejects traversal, separators, and empty values", () => {
@@ -116,17 +119,80 @@ test("compareSchemaObjects catches breaking changes in items, enum, const, bound
   assert.ok(errors.some((e) => e.includes("$.items[]") && e.includes("unitPrice")));
 });
 
-test("compareSchemaObjects catches breaking changes inside allOf", () => {
+test("compareSchemaObjects catches breaking changes inside allOf and $ref", () => {
   const errors = [];
   const oldSchema = {
-    allOf: [{ type: "object", required: ["a"], properties: { a: { type: "string" } } }],
+    allOf: [
+      { $ref: "order.envelope.v1.schema.json" },
+      { type: "object", required: ["a"], properties: { a: { type: "string" } } },
+    ],
   };
   const newSchema = {
-    allOf: [{ type: "object", required: ["a"], properties: { a: { type: "number" } } }],
+    allOf: [
+      { $ref: "other.envelope.v2.schema.json" },
+    ],
   };
   compareSchemaObjects(oldSchema, newSchema, "$", "test.schema.json", errors);
-  assert.equal(errors.length, 1);
-  assert.ok(errors[0].includes("type changed from 'string' to 'number'"));
+  assert.ok(errors.some((e) => e.includes("subschema constraint(s) removed")));
+  assert.ok(errors.some((e) => e.includes("$ref changed")));
+});
+
+test("parseContractsTopics parses matrix topics and event types", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "brain-topics-"));
+  try {
+    const docPath = path.join(tmpDir, "01-contracts-and-topics.md");
+    fs.writeFileSync(
+      docPath,
+      [
+        "# Matrix",
+        "## Producer / Consumer Matrix",
+        "| Topic / Queue | Event Type | Producer |",
+        "| --- | --- | --- |",
+        "| `order.ingested` | `order.ingested.v1` | `svc-01` |",
+        "| `order.priced` | `order.priced.v1` | `svc-04` |",
+        "## Next Section",
+        "| `ignored.topic` | `ignored.v1` | `svc-x` |",
+      ].join("\n")
+    );
+    const { topics, eventTypes } = parseContractsTopics(docPath);
+    assert.deepEqual([...topics].sort(), ["order.ingested", "order.priced"]);
+    assert.deepEqual([...eventTypes].sort(), ["order.ingested.v1", "order.priced.v1"]);
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("extractServiceTopics extracts async topics and skips HTTP routes", () => {
+  const sheet = [
+    "## 2. Inputs",
+    "| Source | Type | Consumer Group | Ack |",
+    "| --- | --- | --- | --- |",
+    "| External | `HTTP POST /api/v1/orders` | `Idempotency-Key` | `202` |",
+    "| `order.ingested` | Event Topic | `cg-svc-02` | manual |",
+    "## 3. Outputs",
+    "| Target | Type | Key | Trigger |",
+    "| --- | --- | --- | --- |",
+    "| `order.enriched` | Event Topic (`order.enriched.v1`) | `orderId` | ok |",
+    "| `/internal/health` | HTTP GET | n/a | ok |",
+  ].join("\n");
+  assert.deepEqual(extractServiceTopics(sheet), ["order.ingested", "order.enriched"]);
+});
+
+test("checkSheetFinopsAndFreshness flags oversized sheets, long code blocks, and stale dates", () => {
+  const warnings = [];
+  const bigCode = Array.from({ length: 12 }, (_, i) => `const x${i} = ${i};`).join("\n");
+  const text = [
+    "# Service Sheet",
+    "- **Last Verified:** `2020-01-01`",
+    "```js",
+    bigCode,
+    "```",
+    "x".repeat(4200),
+  ].join("\n");
+  checkSheetFinopsAndFreshness("docs/services/fake.md", text, warnings);
+  assert.ok(warnings.some((w) => w.includes("FinOps budget")));
+  assert.ok(warnings.some((w) => w.includes("12-line code block")));
+  assert.ok(warnings.some((w) => w.includes("Last Verified is")));
 });
 
 test("checkBreakingContracts fails on invalid or unreachable --base-ref instead of false green", () => {
