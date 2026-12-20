@@ -32,25 +32,37 @@ Options:
 EOF
 }
 
+require_arg() {
+  if [[ $# -lt 2 || -z "${2:-}" ]]; then
+    echo "ERROR: Option $1 requires a value." >&2
+    exit 1
+  fi
+}
+
 while [[ $# -gt 0 ]]; do
   case "$1" in
     --config)
+      require_arg "$@"
       CONFIG_PATH="$2"
       shift 2
       ;;
     --base-url)
+      require_arg "$@"
       BASE_URL_OVERRIDE="$2"
       shift 2
       ;;
     --target-dir)
+      require_arg "$@"
       TARGET_DIR_OVERRIDE="$2"
       shift 2
       ;;
     --branch)
+      require_arg "$@"
       BRANCH="$2"
       shift 2
       ;;
     --only)
+      require_arg "$@"
       ONLY="$2"
       shift 2
       ;;
@@ -205,6 +217,12 @@ done <<< "$REPO_LINES"
 
 if [[ $STATUS_MODE -eq 0 && $CHECK_CONFIG -eq 0 && $NEEDS_BASE_URL -eq 1 && -z "$EFFECTIVE_BASE_URL" ]]; then
   echo "ERROR: baseUrl must be set in config or via --base-url when a repository has no explicit 'url'." >&2
+  exit 1
+fi
+
+if [[ $STATUS_MODE -eq 0 && $CHECK_CONFIG -eq 0 && "$EFFECTIVE_BASE_URL" == *example-org* ]]; then
+  echo -e "${RED}ERROR: Placeholder baseUrl detected ($(redact_url "$EFFECTIVE_BASE_URL")).${NC}" >&2
+  echo -e "${YELLOW}       Copy repos.example.json to repos.local.json and set your squad's real Git baseUrl (or pass --base-url).${NC}" >&2
   exit 1
 fi
 
@@ -393,11 +411,6 @@ while IFS=$'\t' read -r name repo_url_override repo_branch_override; do
     continue
   fi
 
-  if [[ $INIT_AGENTS -eq 1 && -f "$TEMPLATE_AGENTS" && ! -f "${repo_dir}/AGENTS.md" ]]; then
-    cp "$TEMPLATE_AGENTS" "${repo_dir}/AGENTS.md"
-    echo -e "  ${CYAN}INIT: Copied service AGENTS.md to ${name}${NC}"
-  fi
-
   if [[ -n "$(git -C "$repo_dir" status --porcelain)" ]]; then
     SKIPPED=$((SKIPPED + 1))
     echo -e "${YELLOW}[SKIP] ${name} has uncommitted local changes. Skipping pull to avoid overwrite.${NC}"
@@ -425,6 +438,11 @@ while IFS=$'\t' read -r name repo_url_override repo_branch_override; do
   else
     ERRORS=$((ERRORS + 1))
     echo -e "  ${RED}ERROR: git pull --ff-only failed for ${name}${NC}"
+  fi
+
+  if [[ $INIT_AGENTS -eq 1 && -f "$TEMPLATE_AGENTS" && ! -f "${repo_dir}/AGENTS.md" ]]; then
+    cp "$TEMPLATE_AGENTS" "${repo_dir}/AGENTS.md"
+    echo -e "  ${CYAN}INIT: Copied service AGENTS.md to ${name}${NC}"
   fi
 done <<< "$REPO_LINES"
 

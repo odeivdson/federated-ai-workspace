@@ -190,10 +190,11 @@ function isSafeRepoName(name) {
   );
 }
 
-function validateReposExample(errors) {
-  const cfgPath = path.join(ROOT, "repos.example.json");
+function validateReposFile(configPath, errors) {
+  const cfgPath = path.isAbsolute(configPath) ? configPath : path.join(ROOT, configPath);
+  const label = path.relative(ROOT, cfgPath).split(path.sep).join("/") || configPath;
   if (!fs.existsSync(cfgPath)) {
-    errors.push("Missing repos.example.json");
+    errors.push(`Missing ${label}`);
     return;
   }
 
@@ -201,28 +202,28 @@ function validateReposExample(errors) {
   try {
     cfg = JSON.parse(fs.readFileSync(cfgPath, "utf8"));
   } catch (err) {
-    errors.push(`Invalid JSON in repos.example.json: ${err.message}`);
+    errors.push(`Invalid JSON in ${label}: ${err.message}`);
     return;
   }
 
   if (!Array.isArray(cfg.repositories) || cfg.repositories.length === 0) {
-    errors.push("repos.example.json must contain a non-empty 'repositories' array");
+    errors.push(`${label} must contain a non-empty 'repositories' array`);
     return;
   }
 
   const seen = new Set();
   cfg.repositories.forEach((repo, idx) => {
     if (!repo || typeof repo.name !== "string" || !repo.name) {
-      errors.push(`repos.example.json repositories[${idx}] is missing 'name'`);
+      errors.push(`${label} repositories[${idx}] is missing 'name'`);
       return;
     }
     if (!isSafeRepoName(repo.name)) {
       errors.push(
-        `repos.example.json repositories[${idx}] has unsafe repository name '${repo.name}'`
+        `${label} repositories[${idx}] has unsafe repository name '${repo.name}'`
       );
     }
     if (seen.has(repo.name)) {
-      errors.push(`repos.example.json contains duplicate repository name: ${repo.name}`);
+      errors.push(`${label} contains duplicate repository name: ${repo.name}`);
     }
     seen.add(repo.name);
   });
@@ -304,6 +305,12 @@ function compareSchemaObjects(oldObj, newObj, jsonPath, relFile, errors) {
     );
   }
 
+  if (newObj.format !== undefined && newObj.format !== oldObj.format) {
+    errors.push(
+      `Breaking change in ${relFile} at '${jsonPath}': format changed from ${JSON.stringify(oldObj.format ?? "none")} to ${JSON.stringify(newObj.format)}.`
+    );
+  }
+
   if (oldObj.additionalProperties !== false && newObj.additionalProperties === false) {
     errors.push(
       `Breaking change in ${relFile} at '${jsonPath}': additionalProperties tightened to false.`
@@ -320,6 +327,16 @@ function compareSchemaObjects(oldObj, newObj, jsonPath, relFile, errors) {
       `Breaking change in ${relFile} at '${jsonPath}': maximum tightened from ${oldObj.maximum ?? "none"} to ${newObj.maximum}.`
     );
   }
+  if (typeof newObj.exclusiveMinimum === "number" && (typeof oldObj.exclusiveMinimum !== "number" || newObj.exclusiveMinimum > oldObj.exclusiveMinimum)) {
+    errors.push(
+      `Breaking change in ${relFile} at '${jsonPath}': exclusiveMinimum tightened from ${oldObj.exclusiveMinimum ?? "none"} to ${newObj.exclusiveMinimum}.`
+    );
+  }
+  if (typeof newObj.exclusiveMaximum === "number" && (typeof oldObj.exclusiveMaximum !== "number" || newObj.exclusiveMaximum < oldObj.exclusiveMaximum)) {
+    errors.push(
+      `Breaking change in ${relFile} at '${jsonPath}': exclusiveMaximum tightened from ${oldObj.exclusiveMaximum ?? "none"} to ${newObj.exclusiveMaximum}.`
+    );
+  }
   if (typeof newObj.minLength === "number" && (typeof oldObj.minLength !== "number" || newObj.minLength > oldObj.minLength)) {
     errors.push(
       `Breaking change in ${relFile} at '${jsonPath}': minLength tightened from ${oldObj.minLength ?? "none"} to ${newObj.minLength}.`
@@ -328,6 +345,16 @@ function compareSchemaObjects(oldObj, newObj, jsonPath, relFile, errors) {
   if (typeof newObj.maxLength === "number" && (typeof oldObj.maxLength !== "number" || newObj.maxLength < oldObj.maxLength)) {
     errors.push(
       `Breaking change in ${relFile} at '${jsonPath}': maxLength tightened from ${oldObj.maxLength ?? "none"} to ${newObj.maxLength}.`
+    );
+  }
+  if (typeof newObj.minItems === "number" && (typeof oldObj.minItems !== "number" || newObj.minItems > oldObj.minItems)) {
+    errors.push(
+      `Breaking change in ${relFile} at '${jsonPath}': minItems tightened from ${oldObj.minItems ?? "none"} to ${newObj.minItems}.`
+    );
+  }
+  if (typeof newObj.maxItems === "number" && (typeof oldObj.maxItems !== "number" || newObj.maxItems < oldObj.maxItems)) {
+    errors.push(
+      `Breaking change in ${relFile} at '${jsonPath}': maxItems tightened from ${oldObj.maxItems ?? "none"} to ${newObj.maxItems}.`
     );
   }
 
@@ -361,17 +388,36 @@ function compareSchemaObjects(oldObj, newObj, jsonPath, relFile, errors) {
     }
   }
 
-  if (Array.isArray(oldObj.allOf)) {
-    if (!Array.isArray(newObj.allOf) || newObj.allOf.length < oldObj.allOf.length) {
-      errors.push(
-        `Breaking change in ${relFile} at '${jsonPath}.allOf': subschema constraint(s) removed (was ${oldObj.allOf.length}, now ${Array.isArray(newObj.allOf) ? newObj.allOf.length : 0}).`
-      );
+  for (const combiner of ["allOf", "anyOf", "oneOf"]) {
+    if (Array.isArray(oldObj[combiner])) {
+      if (!Array.isArray(newObj[combiner]) || newObj[combiner].length < oldObj[combiner].length) {
+        errors.push(
+          `Breaking change in ${relFile} at '${jsonPath}.${combiner}': subschema constraint(s) removed (was ${oldObj[combiner].length}, now ${Array.isArray(newObj[combiner]) ? newObj[combiner].length : 0}).`
+        );
+      }
+      const count = Array.isArray(newObj[combiner])
+        ? Math.min(oldObj[combiner].length, newObj[combiner].length)
+        : 0;
+      for (let i = 0; i < count; i += 1) {
+        compareSchemaObjects(oldObj[combiner][i], newObj[combiner][i], `${jsonPath}.${combiner}[${i}]`, relFile, errors);
+      }
     }
-    const count = Array.isArray(newObj.allOf)
-      ? Math.min(oldObj.allOf.length, newObj.allOf.length)
-      : 0;
-    for (let i = 0; i < count; i += 1) {
-      compareSchemaObjects(oldObj.allOf[i], newObj.allOf[i], `${jsonPath}.allOf[${i}]`, relFile, errors);
+  }
+
+  for (const defsKey of ["$defs", "definitions"]) {
+    const oldDefs = oldObj[defsKey];
+    const newDefs = newObj[defsKey] ?? {};
+    if (oldDefs && typeof oldDefs === "object" && !Array.isArray(oldDefs)) {
+      for (const [defName, oldDef] of Object.entries(oldDefs)) {
+        const defPath = `${jsonPath}.${defsKey}.${defName}`;
+        if (!(defName in newDefs)) {
+          errors.push(
+            `Breaking change in ${relFile} at '${defPath}': definition removed.`
+          );
+          continue;
+        }
+        compareSchemaObjects(oldDef, newDefs[defName], defPath, relFile, errors);
+      }
     }
   }
 }
@@ -392,6 +438,28 @@ function checkBreakingContracts(baseRef, schemas, errors, repoRoot = ROOT) {
       `Invalid or unreachable --base-ref '${baseRef}'. Ensure the git ref exists (fetch history if running in a shallow clone).`
     );
     return;
+  }
+
+  const currentRelSet = new Set(
+    schemas.map((schemaPath) => path.relative(repoRoot, schemaPath).split(path.sep).join("/"))
+  );
+  const baseTree = spawnSync(
+    "git",
+    ["-C", repoRoot, "ls-tree", "--name-only", baseRef, "contracts/"],
+    { encoding: "utf8" }
+  );
+  if (baseTree.status === 0 && baseTree.stdout.trim()) {
+    for (const entry of baseTree.stdout.split(/\r?\n/)) {
+      const baseRel = entry.trim();
+      if (!baseRel || !baseRel.endsWith(".schema.json")) {
+        continue;
+      }
+      if (!currentRelSet.has(baseRel)) {
+        errors.push(
+          `Breaking change in ${baseRel}: contract schema deleted. Keep previous version or create a new major version (e.g., v2) instead.`
+        );
+      }
+    }
   }
 
   for (const schemaPath of schemas) {
@@ -494,6 +562,7 @@ function validatePlans(errors) {
 function parseArgs(argv) {
   let strict = false;
   let baseRef = null;
+  let configPath = "repos.example.json";
   for (let i = 0; i < argv.length; i += 1) {
     const arg = argv[i];
     if (arg === "--strict") {
@@ -505,14 +574,23 @@ function parseArgs(argv) {
       }
       baseRef = next;
       i += 1;
+    } else if (arg === "--config") {
+      const next = argv[i + 1];
+      if (!next || next.startsWith("-")) {
+        throw new Error("--config requires a valid path argument.");
+      }
+      configPath = next;
+      i += 1;
     } else if (arg === "-h" || arg === "--help") {
-      console.log("Usage: node scripts/validate-brain.mjs [--strict] [--base-ref <git-ref>]");
+      console.log(
+        "Usage: node scripts/validate-brain.mjs [--strict] [--base-ref <git-ref>] [--config <path>]"
+      );
       process.exit(0);
     } else {
       throw new Error(`Unknown option: ${arg}`);
     }
   }
-  return { strict, baseRef };
+  return { strict, baseRef, configPath };
 }
 
 function main() {
@@ -523,11 +601,11 @@ function main() {
     console.error(`ERROR: ${err.message}`);
     process.exit(1);
   }
-  const { strict, baseRef } = parsed;
+  const { strict, baseRef, configPath } = parsed;
   const errors = [];
   const warnings = [];
 
-  validateReposExample(errors);
+  validateReposFile(configPath, errors);
 
   const contractsDoc = path.join(ROOT, "docs", "01-contracts-and-topics.md");
   const { topics: knownTopics, eventTypes: knownEventTypes } = parseContractsTopics(contractsDoc);
@@ -564,6 +642,7 @@ function main() {
 
 export {
   isSafeRepoName,
+  validateReposFile,
   compareSchemaObjects,
   checkBreakingContracts,
   parseArgs,

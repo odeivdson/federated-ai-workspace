@@ -7,6 +7,7 @@ import { spawnSync } from "node:child_process";
 
 import {
   isSafeRepoName,
+  validateReposFile,
   compareSchemaObjects,
   checkBreakingContracts,
   parseArgs,
@@ -27,13 +28,21 @@ test("isSafeRepoName rejects traversal, separators, and empty values", () => {
   assert.equal(isSafeRepoName("svc with space"), false);
 });
 
-test("parseArgs validates --base-ref and unknown flags", () => {
+test("parseArgs validates --base-ref, --config, and unknown flags", () => {
   assert.deepEqual(parseArgs(["--strict", "--base-ref", "origin/main"]), {
     strict: true,
     baseRef: "origin/main",
+    configPath: "repos.example.json",
+  });
+  assert.deepEqual(parseArgs(["--config", "repos.local.json"]), {
+    strict: false,
+    baseRef: null,
+    configPath: "repos.local.json",
   });
   assert.throws(() => parseArgs(["--base-ref"]), /requires a valid git ref/);
   assert.throws(() => parseArgs(["--base-ref", "--output=x"]), /requires a valid git ref/);
+  assert.throws(() => parseArgs(["--config"]), /requires a valid path/);
+  assert.throws(() => parseArgs(["--config", "--strict"]), /requires a valid path/);
   assert.throws(() => parseArgs(["--unknown"]), /Unknown option/);
 });
 
@@ -212,6 +221,102 @@ test("checkBreakingContracts fails on invalid or unreachable --base-ref instead 
     checkBreakingContracts("--output=/tmp/pwn", [schemaPath], flagErrors, tmpDir);
     assert.equal(flagErrors.length, 1);
     assert.ok(flagErrors[0].includes("Invalid --base-ref value"));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("compareSchemaObjects catches minItems, maxItems, exclusive bounds, format, anyOf/oneOf, and $defs", () => {
+  const errors = [];
+  const oldSchema = {
+    type: "object",
+    properties: {
+      items: { type: "array", minItems: 1, maxItems: 10 },
+      price: { type: "number", exclusiveMinimum: 0, exclusiveMaximum: 100 },
+      code: { type: "string" },
+    },
+    oneOf: [{ type: "object" }, { type: "null" }],
+    anyOf: [{ type: "string" }, { type: "number" }],
+    $defs: {
+      money: { type: "number", minimum: 0 },
+      removedDef: { type: "string" },
+    },
+  };
+  const newSchema = {
+    type: "object",
+    properties: {
+      items: { type: "array", minItems: 2, maxItems: 5 },
+      price: { type: "number", exclusiveMinimum: 1, exclusiveMaximum: 50 },
+      code: { type: "string", format: "uuid" },
+    },
+    oneOf: [{ type: "object" }],
+    anyOf: [{ type: "string" }],
+    $defs: {
+      money: { type: "number", minimum: 5 },
+    },
+  };
+
+  compareSchemaObjects(oldSchema, newSchema, "$", "test.schema.json", errors);
+  assert.ok(errors.some((e) => e.includes("minItems tightened")));
+  assert.ok(errors.some((e) => e.includes("maxItems tightened")));
+  assert.ok(errors.some((e) => e.includes("exclusiveMinimum tightened")));
+  assert.ok(errors.some((e) => e.includes("exclusiveMaximum tightened")));
+  assert.ok(errors.some((e) => e.includes("format changed")));
+  assert.ok(errors.some((e) => e.includes("$.oneOf")));
+  assert.ok(errors.some((e) => e.includes("$.anyOf")));
+  assert.ok(errors.some((e) => e.includes("$.$defs.removedDef") && e.includes("removed")));
+  assert.ok(errors.some((e) => e.includes("$.$defs.money") && e.includes("minimum tightened")));
+});
+
+test("checkBreakingContracts detects deleted contract schema", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "brain-del-"));
+  try {
+    spawnSync("git", ["init", "-q", "-b", "main", tmpDir]);
+    const contractsDir = path.join(tmpDir, "contracts");
+    fs.mkdirSync(contractsDir, { recursive: true });
+    const oldFile = path.join(contractsDir, "order.old.v1.schema.json");
+    fs.writeFileSync(oldFile, JSON.stringify({ $schema: "x", title: "old" }));
+    spawnSync("git", ["-C", tmpDir, "add", "."]);
+    spawnSync("git", [
+      "-C",
+      tmpDir,
+      "-c",
+      "user.email=test@example.com",
+      "-c",
+      "user.name=Test",
+      "commit",
+      "-q",
+      "-m",
+      "add old schema",
+    ]);
+    fs.unlinkSync(oldFile);
+
+    const errors = [];
+    checkBreakingContracts("main", [], errors, tmpDir);
+    assert.ok(errors.some((e) => e.includes("order.old.v1.schema.json") && e.includes("deleted")));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("validateReposFile validates custom config path", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "brain-cfg-"));
+  try {
+    const validCfg = path.join(tmpDir, "repos.valid.json");
+    fs.writeFileSync(validCfg, JSON.stringify({ repositories: [{ name: "svc-a" }] }));
+    const okErrors = [];
+    validateReposFile(validCfg, okErrors);
+    assert.deepEqual(okErrors, []);
+
+    const badCfg = path.join(tmpDir, "repos.bad.json");
+    fs.writeFileSync(
+      badCfg,
+      JSON.stringify({ repositories: [{ name: "../escape" }, { name: "svc-a" }, { name: "svc-a" }] })
+    );
+    const badErrors = [];
+    validateReposFile(badCfg, badErrors);
+    assert.ok(badErrors.some((e) => e.includes("unsafe repository name")));
+    assert.ok(badErrors.some((e) => e.includes("duplicate repository name")));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }

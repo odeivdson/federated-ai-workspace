@@ -1,0 +1,9 @@
+# Replace placeholder teams/users with your squad's actual GitHub handles.
+# These paths govern shared contracts, architectural decisions, and automation.
+
+/contracts/                         @your-org/architecture-owners
+/docs/01-contracts-and-topics.md    @your-org/architecture-owners
+/docs/00-flow-overview.md           @your-org/architecture-owners
+/docs/adr/                          @your-org/architecture-owners
+/scripts/                           @your-org/platform-owners
+/.github/workflows/                 @your-org/platform-owners

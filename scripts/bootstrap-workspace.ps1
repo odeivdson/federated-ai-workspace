@@ -132,6 +132,12 @@ if (-not $Status -and -not $CheckConfig -and $NeedsBaseUrl -and [string]::IsNull
     exit 1
 }
 
+if (-not $Status -and -not $CheckConfig -and $EffectiveBaseUrl -match 'example-org') {
+    Write-Host "ERROR: Placeholder baseUrl detected ($(Hide-UrlCredentials $EffectiveBaseUrl))." -ForegroundColor Red
+    Write-Host "       Copy repos.example.json to repos.local.json and set your squad's real Git baseUrl (or pass -BaseUrl)." -ForegroundColor DarkYellow
+    exit 1
+}
+
 $TemplateAgents = Join-Path $RootDir "templates\service-AGENTS.md.example"
 
 $TargetPath = if ([System.IO.Path]::IsPathRooted($EffectiveTargetDir)) {
@@ -327,14 +333,6 @@ foreach ($repo in $Repos) {
         continue
     }
 
-    if ($InitAgents -and (Test-Path $TemplateAgents)) {
-        $svcAgents = Join-Path $repoDir "AGENTS.md"
-        if (-not (Test-Path $svcAgents)) {
-            Copy-Item -Path $TemplateAgents -Destination $svcAgents
-            Write-Host "  INIT: Copied service AGENTS.md to $name" -ForegroundColor DarkCyan
-        }
-    }
-
     $statusRes = Invoke-Git -GitArgs @("-C", $repoDir, "status", "--porcelain")
     if ($statusRes.ExitCode -ne 0) {
         $Errors++
@@ -372,6 +370,14 @@ foreach ($repo in $Repos) {
     } else {
         $Errors++
         Write-Host "  ERROR: git pull --ff-only failed for $name (non-fast-forward or missing upstream)" -ForegroundColor Red
+    }
+
+    if ($InitAgents -and (Test-Path $TemplateAgents)) {
+        $svcAgents = Join-Path $repoDir "AGENTS.md"
+        if (-not (Test-Path $svcAgents)) {
+            Copy-Item -Path $TemplateAgents -Destination $svcAgents
+            Write-Host "  INIT: Copied service AGENTS.md to $name" -ForegroundColor DarkCyan
+        }
     }
 }
 
