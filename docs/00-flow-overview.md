@@ -22,9 +22,9 @@ flowchart LR
         Comp["Saga Compensation (svc-07-orchestrator)"]
     end
 
-    S3 -. "Risk Rejected" .-> S7
-    S5 -. "Stock Unavailable" .-> S7
-    S6 -. "Payment Declined" .-> S7
+    S3 -. "Risk Rejected (order.risk.evaluated)" .-> S7
+    S5 -. "Stock Unavailable (order.reserved)" .-> S7
+    S6 -. "Payment Declined (payment.declined)" .-> S7
     S7 -. "Compensate (Release Reserve)" .-> S5
     S2 & S3 & S4 & S5 & S6 & S8 & S9 -. "Transient Failure" .-> Retry
     Retry -. "Max Retries Exceeded" .-> DLQ

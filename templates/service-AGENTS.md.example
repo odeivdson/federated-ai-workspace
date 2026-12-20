@@ -14,7 +14,7 @@ Do **NOT** update architectural memory files on trivial refactors, formatting ch
 You MUST update `README.md` (technical run/config notes) and `docs/service-memory.md` **ONLY when a feature or fix changes any of the following**:
 - **Inputs:** Consumed topics/queues, HTTP endpoints, consumer groups, or ack/commit strategy.
 - **Outputs:** Produced topics/queues, partition keys, or synchronous downstream calls.
-- **Contracts & Payloads:** Event names, schema fields, headers (`correlationId`, `idempotencyKey`), or versioning.
+- **Contracts & Payloads:** Event names, schema fields, headers (`Idempotency-Key`, `X-Correlation-Id`, `correlationId`), or versioning.
 - **Business Rules:** Domain invariants, state transitions, or validation thresholds.
 - **Resilience & Persistence:** Retry counts, backoff/visibility timeouts, DLQ routing, idempotency keys, or database tables/indexes.
 

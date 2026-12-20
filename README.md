@@ -23,22 +23,34 @@ This meta-repository acts as the **architectural brain** while cloning each micr
 
 ```text
 federated-ai-workspace/               <-- Architectural Brain (this Git repo)
+├── .ai/
+│   └── workspace.context.yaml.example <-- Optional context for federated-ai-skills
+├── .github/workflows/ci.yml          <-- Validation, E2E bootstrap & ADR governance CI
 ├── AGENTS.md                         <-- Cross-service rules & memory consolidation protocol
 ├── repos.example.json                <-- Provider-agnostic repo list (Azure DevOps / GitHub / GitLab)
 ├── workspace.code-workspace          <-- Auto-generated multi-root IDE workspace (gitignored)
+├── contracts/                        <-- Machine-readable JSON Schemas (Draft 2020-12)
+│   ├── order.envelope.v1.schema.json
+│   └── order.ingested.v1.schema.json
 ├── docs/
 │   ├── 00-flow-overview.md           <-- End-to-end Mermaid topology (happy path + retry/DLQ)
 │   ├── 01-contracts-and-topics.md    <-- Event envelope & producer/consumer contract matrix
+│   ├── adr/                          <-- Architecture Decision Records
 │   └── services/
-│       └── _service-template.md      <-- Standardized, low-token service memory sheet
+│       ├── _service-template.md      <-- Standardized, low-token service memory sheet
+│       └── svc-01-ingest.md          <-- Reference service sheet example
 ├── plans/                            <-- Project & cross-service execution plans
 │   └── _plan-template.md             <-- Standardized execution plan template
-├── prompts/                          <-- Copy-paste operational prompts (map, consolidate, sync, audit)
+├── prompts/                          <-- Copy-paste operational prompts (01..05)
 ├── scripts/
 │   ├── bootstrap-workspace.ps1       <-- Windows / PowerShell 5.1+ & 7+ bootstrap
-│   └── bootstrap-workspace.sh        <-- Linux / macOS / WSL Bash bootstrap
+│   ├── bootstrap-workspace.sh        <-- Linux / macOS / WSL Bash bootstrap
+│   ├── validate-brain.mjs            <-- Zero-dependency brain & contract validator
+│   └── validate-brain.test.mjs       <-- Node.js built-in unit tests (node --test)
 ├── templates/
-│   └── service-AGENTS.md.example     <-- Drop-in AGENTS.md for each microservice repo
+│   ├── service-AGENTS.md.example     <-- Drop-in AGENTS.md for each microservice repo
+│   ├── service-memory-drift-check.yml <-- GitHub Actions drift reminder template
+│   └── azure-pipelines-memory-drift-check.yml <-- Azure Pipelines drift warning template
 └── repo/                             <-- Independent Git clones (gitignored)
     ├── svc-01-ingest/                <-- Own .git, CI/CD, and docs/service-memory.md
     ├── ...
@@ -149,7 +161,7 @@ cp .ai/workspace.context.yaml.example .ai/workspace.context.yaml
   ```bash
   node scripts/validate-brain.mjs --strict
   ```
-- **Formal event schemas:** Machine-readable JSON Schemas live in [`contracts/`](contracts/README.md). Use `--base-ref origin/main` in `validate-brain.py` to catch breaking schema changes before opening a PR.
+- **Formal event schemas:** Machine-readable JSON Schemas live in [`contracts/`](contracts/README.md). Use `--base-ref origin/main` in `scripts/validate-brain.mjs` to catch breaking schema changes before opening a PR (and run `node --test scripts/validate-brain.test.mjs` to verify the validator itself).
 - **Execution plans:** Store cross-service or feature execution plans in [`plans/`](plans/README.md) using [`plans/_plan-template.md`](plans/_plan-template.md).
 - **Prevent drift in service PRs:** Copy [`templates/service-memory-drift-check.yml`](templates/service-memory-drift-check.yml) (GitHub Actions) or [`templates/azure-pipelines-memory-drift-check.yml`](templates/azure-pipelines-memory-drift-check.yml) (Azure DevOps) into each microservice repository.
 

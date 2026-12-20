@@ -10,7 +10,7 @@ You are reviewing a completed feature in `repo/<SERVICE_NAME>`.
 1. Inspect `git -C repo/<SERVICE_NAME> diff main...HEAD` (or the staged/latest commit diff).
 2. Evaluate whether the diff modifies ANY of the following architectural dimensions:
    - Consumed or produced topics/queues or HTTP routes
-   - Event payloads, schema fields, or headers (`correlationId`, `idempotencyKey`)
+   - Event payloads, schema fields, or headers (`Idempotency-Key`, `X-Correlation-Id`, `correlationId`)
    - Domain rules or state transitions
    - Retry/backoff/DLQ routing, idempotency, or database schema/indexes
 3. Decision gate:
