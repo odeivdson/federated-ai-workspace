@@ -52,6 +52,8 @@ federated-ai-workspace/               <-- Architectural Brain (this Git repo)
 ├── scripts/
 │   ├── bootstrap-workspace.ps1       <-- Windows / PowerShell 5.1+ & 7+ bootstrap
 │   ├── bootstrap-workspace.sh        <-- Linux / macOS / WSL Bash bootstrap
+│   ├── discover-service-facts.mjs    <-- Zero-token deterministic fact & cross-service clue extractor
+│   ├── discover-service-facts.test.mjs <-- Unit tests for discover-service-facts.mjs
 │   ├── validate-brain.mjs            <-- Zero-dependency brain & contract validator
 │   └── validate-brain.test.mjs       <-- Node.js built-in unit tests (node --test)
 ├── templates/
@@ -132,9 +134,13 @@ chmod +x ./scripts/bootstrap-workspace.sh
 ### 3. Map & Consolidate Service Memory
 
 Open `workspace.code-workspace` in your AI-enabled IDE and run:
-1. [`prompts/01-map-single-service.md`](prompts/01-map-single-service.md) for each service.
-2. [`prompts/02-consolidate-e2e-flow.md`](prompts/02-consolidate-e2e-flow.md) to synchronize the E2E flow and contract matrix.
-3. *(Optional)* Copy [`docs/_dependencies-template.md`](docs/_dependencies-template.md) to `docs/DEPENDENCIES.md` (gitignored by default) to track code-level evidence (`repo/file:line`), synchronous HTTP calls, shared DB/Redis resources, and `confirmed`/`inferred` status across services.
+1. *(Zero tokens, recommended)* Run `node scripts/discover-service-facts.mjs` to extract deterministic `repo/file:line` clues, config keys (no secrets), safe topic/queue config values, and shared channel/table signals before calling an LLM:
+   - Single service: `node scripts/discover-service-facts.mjs --service <svc>`
+   - Feature subset + drift check: `node scripts/discover-service-facts.mjs --only svc-a,svc-b --check-drift`
+   - PR diff only: `node scripts/discover-service-facts.mjs --service <svc> --changed-since main`
+2. [`prompts/01-map-single-service.md`](prompts/01-map-single-service.md) for each service.
+3. [`prompts/02-consolidate-e2e-flow.md`](prompts/02-consolidate-e2e-flow.md) to synchronize the E2E flow and contract matrix.
+4. *(Optional)* Copy [`docs/_dependencies-template.md`](docs/_dependencies-template.md) to `docs/DEPENDENCIES.md` (gitignored by default) to track code-level evidence (`repo/file:line`), synchronous HTTP calls, shared DB/Redis resources, and `confirmed`/`inferred` status across services.
 
 ### 4. Daily Developer Workflow & Prompt Cheat Sheet
 

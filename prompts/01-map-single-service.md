@@ -11,6 +11,7 @@ Target service: `repo/<SERVICE_NAME>`
 Template to follow: `docs/services/_service-template.md`
 
 Instructions:
+0. **Low-token pre-scan (0 LLM tokens):** First run `node scripts/discover-service-facts.mjs --service <SERVICE_NAME>` and use its output (`repo/file:line` facts, config keys, candidate channels) as your starting map. Open raw source files ONLY to verify semantics or resolve ambiguities.
 1. Inspect `repo/<SERVICE_NAME>` (entrypoints, HTTP routes, message consumers/producers, database repositories/migrations, retry/DLQ configuration, and README).
 2. Do NOT copy raw source code blocks. Extract only verified facts from the files you read; mark anything uncertain as "Not observed in codebase".
 3. Fill out the service sheet matching `docs/services/_service-template.md` exactly:

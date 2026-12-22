@@ -22,7 +22,7 @@ This repository is the **architectural brain** of the federated multi-repo works
 
 Before running `prompts/05-plan-cross-service-change.md` on a real feature:
 1. Replace `repos.local.json` with your real service names (start with the 2–3 services touched by your first feature via `-Only` / `--only`).
-2. Run [`prompts/01-map-single-service.md`](prompts/01-map-single-service.md) on those services first—**keep section headings in English** (`## 1. Responsibility & Domain Boundaries`, `## 2. Inputs`, `## 3. Outputs`, etc.) so `scripts/validate-brain.mjs` parses them reliably.
+2. Run `node scripts/discover-service-facts.mjs --service <svc>` (0 tokens) and then [`prompts/01-map-single-service.md`](prompts/01-map-single-service.md) on those services first—**keep section headings in English** (`## 1. Responsibility & Domain Boundaries`, `## 2. Inputs`, `## 3. Outputs`, etc.) so `scripts/validate-brain.mjs` parses them reliably.
 3. In a **private fork**, replace or remove the reference example files (`docs/services/svc-01-ingest.md`, `contracts/order.*.schema.json`, and example rows in `docs/00-flow-overview.md` / `docs/01-contracts-and-topics.md`) so agents never mix example `order-pipeline-workspace` assumptions with your domain.
 4. *(Optional)* Copy `docs/_dependencies-template.md` to `docs/DEPENDENCIES.md` (gitignored by default; unignore in private forks to review in PRs) to track `repo/file:line` evidence, HTTP calls, and shared DB/Redis resources.
 

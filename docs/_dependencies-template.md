@@ -84,5 +84,5 @@ flowchart LR
 ## 4. Quick Update Guide (3 Steps)
 
 1. **Copy locally:** Copy `docs/_dependencies-template.md` to `docs/DEPENDENCIES.md` (gitignored by default so private repo names and internal topics stay out of the public template). *Teams using a private fork may remove `docs/DEPENDENCIES.md` from `.gitignore` to version and review it in PRs.*
-2. **Update only what changed:** Whenever a PR or change in `repo/*` touches Kafka producers/consumers, HTTP routes, DB tables/collections, shared Redis keys, or retry/DLQ policies, update the matching row with `repo/file:line` and set `Status` to `confirmed` or `inferred`.
-3. **Reconcile before merge:** Keep `docs/00-flow-overview.md` and `docs/01-contracts-and-topics.md` synchronized if event topology or contracts changed, and record any new orphan topics, retry loops, or shared DB/Redis violations in Section 3.
+2. **Bootstrap candidates (0 tokens):** Run `node scripts/discover-service-facts.mjs --all` to extract deterministic `repo/file:line` evidence, candidate shared channels, orphan topics, and shared DB/Redis config keys (marked `inferred` until verified).
+3. **Update & reconcile before merge:** Whenever a PR or change in `repo/*` touches Kafka producers/consumers, HTTP routes, DB tables/collections, shared Redis keys, or retry/DLQ policies, update the matching row with `repo/file:line` (`confirmed` or `inferred`), keep `docs/00-flow-overview.md` and `docs/01-contracts-and-topics.md` synchronized, and record new findings in Section 3.
