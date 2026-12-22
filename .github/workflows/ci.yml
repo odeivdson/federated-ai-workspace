@@ -22,8 +22,8 @@ jobs:
           node-version: "20"
       - name: Validate repos.example.json
         run: node -e "JSON.parse(require('node:fs').readFileSync('repos.example.json', 'utf8'))"
-      - name: Run validator unit tests
-        run: node --test scripts/validate-brain.test.mjs
+      - name: Run validator & discovery unit tests
+        run: node --test scripts/validate-brain.test.mjs scripts/discover-service-facts.test.mjs
       - name: Validate architectural brain & contracts
         env:
           EVENT_NAME: ${{ github.event_name }}
