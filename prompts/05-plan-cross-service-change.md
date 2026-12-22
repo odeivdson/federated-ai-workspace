@@ -11,8 +11,9 @@ Feature / Change Request: <DESCRIBE_FEATURE_OR_TICKET>
 Target Date & Slug: <YYYY-MM-DD>-<short-slug>
 
 Context rule (FinOps / token efficiency):
-1. Read ONLY `docs/00-flow-overview.md`, `docs/01-contracts-and-topics.md`, `contracts/*.schema.json`, and the relevant service sheets in `docs/services/*.md`.
+1. Read ONLY `docs/00-flow-overview.md`, `docs/01-contracts-and-topics.md`, `contracts/*.schema.json`, and the relevant service sheets in `docs/services/*.md` (plus `docs/DEPENDENCIES.md` if present).
 2. Do NOT scan full source code in `repo/*` yet unless a service sheet explicitly flags an ambiguity.
+3. **Example-data guard:** If any target service lacks a real sheet in `docs/services/` (or only reference examples like `svc-01-ingest.md` exist), STOP and ask the developer to run `prompts/01-map-single-service.md` on the affected services first—never plan real features against example `order-pipeline-workspace` docs.
 
 Tasks:
 1. Identify all impacted upstream producers, downstream consumers, and saga/compensation paths.

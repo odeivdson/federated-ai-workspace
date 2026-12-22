@@ -35,7 +35,7 @@ jobs:
           echo "$CHANGED"
 
           # Adjust path regexes to match your service's stack
-          EXCLUDE_REGEX='(\.test\.|\.spec\.|eslint\.config\.|jest\.config\.|vitest\.config\.|prettier\.config\.|tsconfig.*\.json$)'
+          EXCLUDE_REGEX='(\.test\.|\.spec\.|(eslint|jest|vitest|prettier|vite|next|nuxt|babel|postcss|tailwind|rollup|webpack|playwright|cypress|nuget)\.config\.|tsconfig.*\.json$|\.editorconfig$)'
           ARCH_REGEX='(controller|route|endpoint|consumer|producer|handler|worker|outbox|migration|schema|contract|proto|avsc|kafka|rabbitmq|sqs|sns|appsettings|config)'
 
           FILTERED=$(echo "$CHANGED" | grep -Eiv "$EXCLUDE_REGEX" || true)
