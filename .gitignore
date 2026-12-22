@@ -7,6 +7,9 @@ repos/*
 # Local overrides & generated IDE workspace
 repos.local.json
 *.code-workspace
+# Local dependency map (keep real repo/topic mappings out of the public template;
+# private forks may remove this entry to version and review it in PRs)
+docs/DEPENDENCIES.md
 
 # Secrets & local environment
 .env

@@ -19,4 +19,5 @@ You are reviewing a completed feature in `repo/<SERVICE_NAME>`.
      a. Update `repo/<SERVICE_NAME>/README.md` (only affected operational/config sections).
      b. Update `repo/<SERVICE_NAME>/docs/service-memory.md`.
      c. Update `docs/services/<SERVICE_NAME>.md` and, if contracts or cross-service flows changed, flag required updates to `docs/00-flow-overview.md` and `docs/01-contracts-and-topics.md`.
+     d. If `docs/DEPENDENCIES.md` exists and the diff changed Kafka producers/consumers, HTTP routes, DB tables/collections, shared Redis keys, or retry/DLQ rules, update the matching row with `repo/file:line` and status `confirmed` or `inferred`.
 ```

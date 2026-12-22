@@ -29,6 +29,7 @@ Before proposing or implementing any change that crosses a microservice boundary
   - Summarize into `docs/services/<svc>.md` following `docs/services/_service-template.md`.
   - Keep sheets concise and factual (inputs, outputs, idempotency, persistence, retry/DLQ, known bottlenecks)—never copy raw source code into `docs/`.
   - Update `docs/00-flow-overview.md` and `docs/01-contracts-and-topics.md` only when topology, contracts, or failure semantics change.
+- **Cross-service evidence map (`docs/DEPENDENCIES.md`):** When `docs/DEPENDENCIES.md` exists (copied from `docs/_dependencies-template.md`), update the matching row with `repo/file:line` and status `confirmed` or `inferred` whenever a change in `repo/*` modifies Kafka producers/consumers, HTTP routes, DB tables/collections, shared Redis keys, or retry/DLQ rules. Keep `docs/00-flow-overview.md` and `docs/01-contracts-and-topics.md` as the canonical source for event topology and contracts (do not duplicate JSON schemas in `docs/DEPENDENCIES.md`).
 
 ## 5. Optional Reusable Skills (`federated-ai-skills`)
 

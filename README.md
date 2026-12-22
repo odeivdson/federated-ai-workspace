@@ -41,6 +41,7 @@ federated-ai-workspace/               <-- Architectural Brain (this Git repo)
 ├── docs/
 │   ├── 00-flow-overview.md           <-- End-to-end Mermaid topology (happy path + retry/DLQ)
 │   ├── 01-contracts-and-topics.md    <-- Event envelope & producer/consumer contract matrix
+│   ├── _dependencies-template.md     <-- Template for local evidence-backed dependency map (docs/DEPENDENCIES.md)
 │   ├── adr/                          <-- Architecture Decision Records
 │   └── services/
 │       ├── _service-template.md      <-- Standardized, low-token service memory sheet
@@ -133,6 +134,7 @@ chmod +x ./scripts/bootstrap-workspace.sh
 Open `workspace.code-workspace` in your AI-enabled IDE and run:
 1. [`prompts/01-map-single-service.md`](prompts/01-map-single-service.md) for each service.
 2. [`prompts/02-consolidate-e2e-flow.md`](prompts/02-consolidate-e2e-flow.md) to synchronize the E2E flow and contract matrix.
+3. *(Optional)* Copy [`docs/_dependencies-template.md`](docs/_dependencies-template.md) to `docs/DEPENDENCIES.md` (gitignored by default) to track code-level evidence (`repo/file:line`), synchronous HTTP calls, shared DB/Redis resources, and `confirmed`/`inferred` status across services.
 
 ### 4. Daily Developer Workflow & Prompt Cheat Sheet
 

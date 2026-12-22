@@ -15,6 +15,7 @@ Tasks:
 1. Reconcile every producer and consumer across all service sheets:
    - Flag any orphan topic/queue (produced with no consumer, or consumed with no known producer).
    - Flag any mismatched partition keys or inconsistent retry/DLQ policies.
+   - If `docs/DEPENDENCIES.md` exists, reconcile orphan topics, retry/re-entry loops, and any shared DB/Redis violations against the `No Shared Databases` principle (marking rows `confirmed` or `inferred` with `repo/file:line`).
 2. Update `docs/00-flow-overview.md`:
    - Keep the Mermaid diagram synchronized with both the happy path and the retry/compensation/DLQ paths.
 3. Update `docs/01-contracts-and-topics.md`:
