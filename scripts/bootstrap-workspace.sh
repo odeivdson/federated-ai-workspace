@@ -11,6 +11,7 @@ BRANCH=""
 ONLY=""
 SHALLOW=0
 INIT_AGENTS=0
+FORCE_CHECKOUT=0
 STATUS_MODE=0
 CHECK_CONFIG=0
 
@@ -26,6 +27,7 @@ Options:
   --only <csv>          Comma-separated repository names to sync
   --shallow             Use --depth 1 when cloning missing repositories
   --init-agents         Copy templates/service-AGENTS.md.example to repo/<svc>/AGENTS.md if missing
+  --force-checkout      Switch branches even when a clean repo is currently on a different branch
   --status              Print consolidated branch/sync/dirty status without modifying files
   --check-config        Validate config JSON, repo names, URL schemes, and branch names without cloning
   -h, --help            Show this help message
@@ -72,6 +74,10 @@ while [[ $# -gt 0 ]]; do
       ;;
     --init-agents)
       INIT_AGENTS=1
+      shift
+      ;;
+    --force-checkout)
+      FORCE_CHECKOUT=1
       shift
       ;;
     --status)
@@ -424,10 +430,25 @@ while IFS=$'\t' read -r name repo_url_override repo_branch_override; do
     continue
   fi
 
+  cur_branch=$(git -C "$repo_dir" rev-parse --abbrev-ref HEAD 2>/dev/null || echo "detached")
+
   if [[ -n "$effective_repo_branch" ]]; then
-    if ! git -C "$repo_dir" checkout "$effective_repo_branch" --; then
-      ERRORS=$((ERRORS + 1))
-      echo -e "  ${RED}ERROR: git checkout ${effective_repo_branch} failed for ${name}${NC}"
+    if [[ "$cur_branch" != "$effective_repo_branch" && $FORCE_CHECKOUT -eq 0 ]]; then
+      SKIPPED=$((SKIPPED + 1))
+      echo -e "${YELLOW}[SKIP] ${name} is on branch '${cur_branch}' (configured: '${effective_repo_branch}'). Pass --force-checkout to switch.${NC}"
+      continue
+    fi
+    if [[ "$cur_branch" != "$effective_repo_branch" ]]; then
+      if ! git -C "$repo_dir" checkout "$effective_repo_branch" --; then
+        ERRORS=$((ERRORS + 1))
+        echo -e "  ${RED}ERROR: git checkout ${effective_repo_branch} failed for ${name}${NC}"
+        continue
+      fi
+    fi
+  else
+    if ! git -C "$repo_dir" rev-parse --abbrev-ref --symbolic-full-name '@{u}' >/dev/null 2>&1; then
+      SKIPPED=$((SKIPPED + 1))
+      echo -e "${YELLOW}[SKIP] ${name} is on branch '${cur_branch}' with no upstream tracking branch; skipping pull.${NC}"
       continue
     fi
   fi

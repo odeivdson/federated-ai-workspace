@@ -15,6 +15,7 @@ param(
     [string]$Only = "",
     [switch]$Shallow,
     [switch]$InitAgents,
+    [switch]$ForceCheckout,
     [switch]$Status,
     [switch]$CheckConfig
 )
@@ -354,11 +355,28 @@ foreach ($repo in $Repos) {
         continue
     }
 
+    $curBrRes = Invoke-Git -GitArgs @("-C", $repoDir, "rev-parse", "--abbrev-ref", "HEAD")
+    $curBranch = if ($curBrRes.ExitCode -eq 0 -and -not [string]::IsNullOrWhiteSpace($curBrRes.Output)) { $curBrRes.Output } else { "detached" }
+
     if (-not [string]::IsNullOrWhiteSpace($effectiveRepoBranch)) {
-        $coRes = Invoke-Git -GitArgs @("-C", $repoDir, "checkout", $effectiveRepoBranch, "--")
-        if ($coRes.ExitCode -ne 0) {
-            $Errors++
-            Write-Host "  ERROR: git checkout $effectiveRepoBranch failed for $name" -ForegroundColor Red
+        if ($curBranch -ne $effectiveRepoBranch -and -not $ForceCheckout) {
+            $Skipped++
+            Write-Host "[SKIP] $name is on branch '$curBranch' (configured: '$effectiveRepoBranch'). Pass -ForceCheckout to switch." -ForegroundColor DarkYellow
+            continue
+        }
+        if ($curBranch -ne $effectiveRepoBranch) {
+            $coRes = Invoke-Git -GitArgs @("-C", $repoDir, "checkout", $effectiveRepoBranch, "--")
+            if ($coRes.ExitCode -ne 0) {
+                $Errors++
+                Write-Host "  ERROR: git checkout $effectiveRepoBranch failed for $name" -ForegroundColor Red
+                continue
+            }
+        }
+    } else {
+        $upRes = Invoke-Git -GitArgs @("-C", $repoDir, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}")
+        if ($upRes.ExitCode -ne 0) {
+            $Skipped++
+            Write-Host "[SKIP] $name is on branch '$curBranch' with no upstream tracking branch; skipping pull." -ForegroundColor DarkYellow
             continue
         }
     }
