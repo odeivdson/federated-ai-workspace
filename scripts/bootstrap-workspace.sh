@@ -164,7 +164,7 @@ read_config() {
         .slice()
         .sort((a, b) => (a.order || 0) - (b.order || 0))
         .filter((r) => r && r.name)
-        .map((r) => `${clean(r.name)}\t${clean(r.url)}\t${clean(r.branch)}`);
+        .map((r) => `${clean(r.name)}\x1f${clean(r.url)}\x1f${clean(r.branch)}`);
       const out = [
         clean(cfg.workspaceName || "federated-ai-workspace"),
         clean(cfg.baseUrl || ""),
@@ -184,7 +184,7 @@ read_config() {
     CFG_BASE_URL=$(jq -r '(.baseUrl // "") | gsub("[\r\n\t]"; "")' "$CONFIG_PATH")
     CFG_TARGET_DIR=$(jq -r '(.targetDir // "repo") | gsub("[\r\n\t]"; "")' "$CONFIG_PATH")
     URL_SUFFIX=$(jq -r '(.urlSuffix // "") | gsub("[\r\n\t]"; "")' "$CONFIG_PATH")
-    REPO_LINES=$(jq -r '.repositories | sort_by(.order) | .[] | "\((.name // "") | gsub("[\r\n\t]"; ""))\t\((.url // "") | gsub("[\r\n\t]"; ""))\t\((.branch // "") | gsub("[\r\n\t]"; ""))"' "$CONFIG_PATH")
+    REPO_LINES=$(jq -r '.repositories | sort_by(.order) | .[] | "\((.name // "") | gsub("[\r\n\t]"; ""))\u001f\((.url // "") | gsub("[\r\n\t]"; ""))\u001f\((.branch // "") | gsub("[\r\n\t]"; ""))"' "$CONFIG_PATH")
   else
     echo "ERROR: Either 'node' or 'jq' is required to parse $CONFIG_PATH." >&2
     exit 1
@@ -212,7 +212,7 @@ is_selected() {
 }
 
 NEEDS_BASE_URL=0
-while IFS=$'\t' read -r name repo_url_override _repo_branch; do
+while IFS=$'\x1f' read -r name repo_url_override _repo_branch; do
   [[ -z "$name" ]] && continue
   is_selected "$name" || continue
   if [[ -z "$repo_url_override" ]]; then
@@ -240,7 +240,7 @@ if [[ $CHECK_CONFIG -eq 1 ]]; then
   echo -e "${CYAN}=== Federated Workspace Config Check (${WORKSPACE_NAME}) ===${NC}"
   echo "Config    : $CONFIG_PATH"
   echo "Base URL  : $(redact_url "$EFFECTIVE_BASE_URL")"
-  while IFS=$'\t' read -r name repo_url_override repo_branch_override; do
+  while IFS=$'\x1f' read -r name repo_url_override repo_branch_override; do
     [[ -z "$name" ]] && continue
     is_selected "$name" || continue
     repo_count=$((repo_count + 1))
@@ -295,7 +295,7 @@ if [[ $STATUS_MODE -eq 1 ]]; then
   echo -e "${CYAN}=== Federated Workspace Morning Status (${WORKSPACE_NAME}) ===${NC}"
   printf "%-24s %-22s %-16s %s\n" "Repository" "Branch" "Remote Sync" "Working Tree"
   printf "%-24s %-22s %-16s %s\n" "------------------------" "----------------------" "----------------" "------------------"
-  while IFS=$'\t' read -r name _url _branch; do
+  while IFS=$'\x1f' read -r name _url _branch; do
     [[ -z "$name" ]] && continue
     is_selected "$name" || continue
     if ! is_safe_repo_name "$name"; then
@@ -357,7 +357,7 @@ if [[ -n "$BRANCH" ]]; then
 fi
 echo ""
 
-while IFS=$'\t' read -r name repo_url_override repo_branch_override; do
+while IFS=$'\x1f' read -r name repo_url_override repo_branch_override; do
   [[ -z "$name" ]] && continue
   is_selected "$name" || continue
 
@@ -477,7 +477,7 @@ if command -v node >/dev/null 2>&1; then
     const folders = [{ name: `${wsName} (Architecture Brain)`, path: "." }];
     for (const line of repoLines.split("\n")) {
       if (!line) continue;
-      const name = line.split("\t")[0];
+      const name = line.split("\x1f")[0];
       if (!name || name === "." || name === ".." || !/^[A-Za-z0-9._-]+$/.test(name)) continue;
       const fullPath = `${targetPath}/${name}`;
       if (fs.existsSync(fullPath) && fs.statSync(fullPath).isDirectory()) {
@@ -496,7 +496,7 @@ else
     --arg td "$EFFECTIVE_TARGET_DIR" \
     --arg tp "$TARGET_PATH" \
     --argjson repos "$(
-      while IFS=$'\t' read -r name _url _branch; do
+      while IFS=$'\x1f' read -r name _url _branch; do
         is_safe_repo_name "$name" || continue
         if [[ -d "${TARGET_PATH}/${name}" ]]; then
           if [[ "$EFFECTIVE_TARGET_DIR" = /* ]]; then

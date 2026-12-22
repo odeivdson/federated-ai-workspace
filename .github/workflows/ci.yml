@@ -186,6 +186,7 @@ jobs:
           Remove-Item $tmpCfg -ErrorAction SilentlyContinue
           if ($code -eq 0) { Write-Error "Expected failure on evil config"; exit 1 }
           if ($out -match "supersecret|tok123") { Write-Error "Credential leaked in output"; exit 1 }
+          exit 0
 
   adr-governance:
     name: ADR Architecture Review (ai-adr-reviewer)
