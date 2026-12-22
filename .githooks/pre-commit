@@ -2,7 +2,16 @@
 set -eu
 
 if command -v node >/dev/null 2>&1; then
-  node scripts/validate-brain.mjs
+  CONFIG_ARG=""
+  if [ -f "repos.local.json" ]; then
+    CONFIG_ARG="--config repos.local.json"
+  fi
+  BASE_ARG=""
+  if git rev-parse --verify --quiet origin/main >/dev/null 2>&1; then
+    BASE_ARG="--base-ref origin/main"
+  fi
+  # shellcheck disable=SC2086
+  node scripts/validate-brain.mjs $CONFIG_ARG $BASE_ARG
 else
   echo "WARN: 'node' not found; skipping validate-brain.mjs pre-commit check." >&2
 fi

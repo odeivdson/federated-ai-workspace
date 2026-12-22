@@ -516,7 +516,8 @@ function validateContracts(knownEventTypes, baseRef, errors) {
     }
 
     const stemEvent = path.basename(schemaPath, ".schema.json");
-    if (stemEvent !== "order.envelope.v1" && !knownEventTypes.has(stemEvent)) {
+    const isEnvelopeSchema = /\.envelope\.v\d+$/.test(stemEvent);
+    if (!isEnvelopeSchema && !knownEventTypes.has(stemEvent)) {
       errors.push(`${rel} event '${stemEvent}' is not listed in docs/01-contracts-and-topics.md`);
     }
   }
@@ -526,6 +527,73 @@ function validateContracts(knownEventTypes, baseRef, errors) {
   }
 
   return schemas.length;
+}
+
+function checkOrphanMatrixRows(contractsDoc, warnings) {
+  if (!fs.existsSync(contractsDoc)) {
+    return;
+  }
+
+  let inMatrix = false;
+  const lines = fs.readFileSync(contractsDoc, "utf8").split(/\r?\n/);
+  for (const rawLine of lines) {
+    const line = rawLine.trim();
+    if (line.startsWith("## Producer / Consumer Matrix")) {
+      inMatrix = true;
+      continue;
+    }
+    if (inMatrix && line.startsWith("## ")) {
+      break;
+    }
+    if (!inMatrix || !line.startsWith("|")) {
+      continue;
+    }
+    const cols = line
+      .replace(/^\|+|\|+$/g, "")
+      .split("|")
+      .map((c) => c.trim().replace(/^`|`$/g, ""));
+    if (cols.length < 4 || cols[0] === "Topic / Queue" || cols[0].startsWith("---")) {
+      continue;
+    }
+    const topic = cols[0];
+    const producer = cols[2];
+    const consumers = cols[3];
+    const isMissing = (v) => !v || v === "-" || v.toUpperCase() === "TBD" || v.toUpperCase() === "NONE";
+    if (isMissing(producer)) {
+      warnings.push(
+        `docs/01-contracts-and-topics.md topic '${topic}' has no producer declared (possible orphan topic).`
+      );
+    }
+    if (isMissing(consumers)) {
+      warnings.push(
+        `docs/01-contracts-and-topics.md topic '${topic}' has no consumer declared (possible orphan topic).`
+      );
+    }
+  }
+}
+
+function checkDependenciesFreshness(depsPath, warnings) {
+  if (!fs.existsSync(depsPath)) {
+    return;
+  }
+  const text = fs.readFileSync(depsPath, "utf8");
+  const m = text.match(/\*\*Last Verified:\*\*\s*`?(\d{4}-\d{2}-\d{2})`?/);
+  if (!m) {
+    return;
+  }
+  const parsed = new Date(`${m[1]}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime())) {
+    warnings.push(`${relPath(depsPath)} has invalid Last Verified date: '${m[1]}'`);
+    return;
+  }
+  const now = new Date();
+  const todayUtc = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+  const ageDays = Math.floor((todayUtc - parsed.getTime()) / (1000 * 60 * 60 * 24));
+  if (ageDays > MAX_STALE_DAYS) {
+    warnings.push(
+      `${relPath(depsPath)} Last Verified is ${ageDays} days old (${m[1]} > ${MAX_STALE_DAYS}d).`
+    );
+  }
 }
 
 function validatePlans(errors) {
@@ -613,6 +681,9 @@ function main() {
     errors.push("No topics parsed from docs/01-contracts-and-topics.md");
   }
 
+  checkOrphanMatrixRows(contractsDoc, warnings);
+  checkDependenciesFreshness(path.join(ROOT, "docs", "DEPENDENCIES.md"), warnings);
+
   const sheetCount = validateServiceSheets(knownTopics, errors, warnings);
   const schemaCount = validateContracts(knownEventTypes, baseRef, errors);
   const planCount = validatePlans(errors);
@@ -649,6 +720,8 @@ export {
   parseContractsTopics,
   extractServiceTopics,
   checkSheetFinopsAndFreshness,
+  checkOrphanMatrixRows,
+  checkDependenciesFreshness,
 };
 
 const isDirectExecution =

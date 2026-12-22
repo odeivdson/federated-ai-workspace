@@ -14,6 +14,8 @@ import {
   parseContractsTopics,
   extractServiceTopics,
   checkSheetFinopsAndFreshness,
+  checkOrphanMatrixRows,
+  checkDependenciesFreshness,
 } from "./validate-brain.mjs";
 
 test("isSafeRepoName rejects traversal, separators, and empty values", () => {
@@ -317,6 +319,51 @@ test("validateReposFile validates custom config path", () => {
     validateReposFile(badCfg, badErrors);
     assert.ok(badErrors.some((e) => e.includes("unsafe repository name")));
     assert.ok(badErrors.some((e) => e.includes("duplicate repository name")));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("checkOrphanMatrixRows flags topics with missing producer or consumer", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "brain-orphan-"));
+  try {
+    const docPath = path.join(tmpDir, "01-contracts-and-topics.md");
+    fs.writeFileSync(
+      docPath,
+      [
+        "## Producer / Consumer Matrix",
+        "| Topic / Queue | Event Type | Producer | Consumer(s) |",
+        "| --- | --- | --- | --- |",
+        "| `order.ok` | `order.ok.v1` | `svc-01` | `svc-02` |",
+        "| `order.no_consumer` | `order.nc.v1` | `svc-01` | `TBD` |",
+        "| `order.no_producer` | `order.np.v1` | `-` | `svc-03` |",
+      ].join("\n")
+    );
+    const warnings = [];
+    checkOrphanMatrixRows(docPath, warnings);
+    assert.equal(warnings.length, 2);
+    assert.ok(warnings.some((w) => w.includes("order.no_consumer") && w.includes("no consumer")));
+    assert.ok(warnings.some((w) => w.includes("order.no_producer") && w.includes("no producer")));
+  } finally {
+    fs.rmSync(tmpDir, { recursive: true, force: true });
+  }
+});
+
+test("checkDependenciesFreshness flags stale dates and ignores placeholders", () => {
+  const tmpDir = fs.mkdtempSync(path.join(os.tmpdir(), "brain-deps-"));
+  try {
+    const placeholderPath = path.join(tmpDir, "DEPS-placeholder.md");
+    fs.writeFileSync(placeholderPath, "- **Last Verified:** `<YYYY-MM-DD>`\n");
+    const placeholderWarnings = [];
+    checkDependenciesFreshness(placeholderPath, placeholderWarnings);
+    assert.deepEqual(placeholderWarnings, []);
+
+    const stalePath = path.join(tmpDir, "DEPS-stale.md");
+    fs.writeFileSync(stalePath, "- **Last Verified:** `2020-01-01`\n");
+    const staleWarnings = [];
+    checkDependenciesFreshness(stalePath, staleWarnings);
+    assert.equal(staleWarnings.length, 1);
+    assert.ok(staleWarnings[0].includes("Last Verified is"));
   } finally {
     fs.rmSync(tmpDir, { recursive: true, force: true });
   }
